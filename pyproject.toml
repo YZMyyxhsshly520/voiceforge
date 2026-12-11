@@ -1,0 +1,32 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "desktop-pet-voiceforge"
+version = "0.1.0"
+description = "Local OpenAI-compatible TTS service for desktop pets, with emotion markup, streaming word timestamps and voice changer presets."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "YZMyyxhsshly520" }]
+keywords = ["tts", "desktop-pet", "vpet", "gpt-sovits", "rvc", "edge-tts"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+]
+dependencies = [
+    "edge-tts>=7.0",
+    "pedalboard>=0.9",
+    "numpy>=1.24",
+]
+
+[project.optional-dependencies]
+asr = ["funasr>=1.1", "modelscope>=1.15"]
+
+[project.scripts]
+voiceforge = "voiceforge.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["voiceforge*"]

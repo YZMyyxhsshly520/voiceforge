@@ -51,7 +51,7 @@ HELP = {
         "POST /v1/pet/murmur": "桌宠自言自语/吐槽：{event, speak?, voice?}，文本内嵌 [joy]/[laugh] 等标记",
         "GET /v1/pet/murmur": "列出可用的自言自语事件（idle/busy/night/tease…）",
         "GET /v1/personas": "角色语气预设：xiaoxiao / companion / lively / calm / cool",
-        "GET /v1/voice-changers": "变声器预设：off/cute/deep/chipmunk/robot/radio/alien/whisper",
+        "GET /v1/voice-changers": "变声器预设：off/crisp/cute/deep/chipmunk/robot/radio/alien/whisper",
         "GET /v1/edge-voices": "Edge TTS 可选中文音色（本地引擎不可用时的拟人兜底）",
         "GET /v1/voice-packs": "社区音色包来源目录：?q= 会同时检索 GitHub/HuggingFace",
         "GET /v1/voices": "列出音色档案",
