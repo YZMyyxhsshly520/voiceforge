@@ -1,8 +1,8 @@
-# Desktop Pet Voiceforge
+# Voiceforge
 
 给桌宠用的本地语音服务：OpenAI 兼容 TTS、情绪标记、逐句流式、词级时间戳、变声器和自言自语。
 
-[![tests](https://github.com/YZMyyxhsshly520/desktop-pet-voiceforge/actions/workflows/tests.yml/badge.svg)](https://github.com/YZMyyxhsshly520/desktop-pet-voiceforge/actions/workflows/tests.yml)
+[![tests](https://github.com/YZMyyxhsshly520/voiceforge/actions/workflows/tests.yml/badge.svg)](https://github.com/YZMyyxhsshly520/voiceforge/actions/workflows/tests.yml)
 [![license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![python](https://img.shields.io/badge/python-3.10%2B-3776AB.svg)](https://www.python.org/)
 
@@ -53,8 +53,8 @@ flowchart LR
 ### 2. 安装
 
 ```powershell
-git clone https://github.com/YZMyyxhsshly520/desktop-pet-voiceforge.git
-cd desktop-pet-voiceforge
+git clone https://github.com/YZMyyxhsshly520/voiceforge.git
+cd voiceforge
 
 py -3.14 -m venv .venv
 .\.venv\Scripts\Activate.ps1

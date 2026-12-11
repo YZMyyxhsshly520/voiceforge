@@ -3,7 +3,7 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "desktop-pet-voiceforge"
+name = "voiceforge"
 version = "0.1.0"
 description = "Local OpenAI-compatible TTS service for desktop pets, with emotion markup, streaming word timestamps and voice changer presets."
 readme = "README.md"
