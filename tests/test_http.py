@@ -106,6 +106,68 @@ class HttpTest(unittest.TestCase):
         self.assertTrue(data.startswith(b"RIFF"))
         self.assertEqual(headers["x-voiceforge-backend"], "mock")
 
+    def test_compat_tts_get(self) -> None:
+        text = urllib.parse.quote("你好呀")
+        status, headers, data = self.request("GET", f"/tts?text={text}&voice=alloy&format=wav")
+        self.assertEqual(status, 200, data)
+        self.assertEqual(headers["content-type"], "audio/wav")
+        self.assertTrue(data.startswith(b"RIFF"))
+
+    def test_compat_tts_form(self) -> None:
+        body = urllib.parse.urlencode(
+            {"text": "你好", "speaker": "alloy", "media_type": "wav", "rate": "+5%"}
+        ).encode("utf-8")
+        status, headers, data = self.request(
+            "POST",
+            "/api/tts",
+            raw=body,
+            headers={"Content-Type": "application/x-www-form-urlencoded"},
+        )
+        self.assertEqual(status, 200, data)
+        self.assertEqual(headers["content-type"], "audio/wav")
+        self.assertTrue(data.startswith(b"RIFF"))
+
+    def test_compat_voice_list(self) -> None:
+        status, _headers, data = self.request("GET", "/voice")
+        self.assertEqual(status, 200)
+        payload = json.loads(data)
+        self.assertTrue(payload["voices"])
+        self.assertEqual(payload["voices"], payload["data"])
+        self.assertTrue(payload["default"])
+
+    def test_azure_ssml_compat(self) -> None:
+        ssml = (
+            '<speak version="1.0" xml:lang="zh-CN">'
+            '<voice name="zh-CN-XiaoxiaoNeural">'
+            '<prosody rate="+10%" pitch="+2Hz">你好，今天也要加油。</prosody>'
+            "</voice></speak>"
+        )
+        status, headers, data = self.request(
+            "POST",
+            "/cognitiveservices/v1",
+            raw=ssml.encode("utf-8"),
+            headers={
+                "Content-Type": "application/ssml+xml",
+                "X-Microsoft-OutputFormat": "riff-24khz-16bit-mono-pcm",
+            },
+        )
+        self.assertEqual(status, 200, data)
+        self.assertEqual(headers["content-type"], "audio/wav")
+        self.assertTrue(data.startswith(b"RIFF"))
+
+    def test_elevenlabs_compat(self) -> None:
+        status, headers, data = self.request(
+            "POST", "/v1/text-to-speech/alloy", {"text": "你好"}
+        )
+        self.assertEqual(status, 200, data)
+        self.assertIn(headers["content-type"], ("audio/wav", "audio/mpeg"))
+        self.assertTrue(data)
+
+    def test_compat_tts_requires_text(self) -> None:
+        status, _headers, data = self.request("GET", "/tts?voice=alloy")
+        self.assertEqual(status, 400)
+        self.assertIn("text", json.loads(data)["error"]["message"])
+
     def test_import_then_speak_then_delete(self) -> None:
         wav = self.root / "ref.wav"
         wav.write_bytes(audio.tone_wav_bytes(2.0))

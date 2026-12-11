@@ -15,7 +15,7 @@ import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import audio, clone, importer, murmur, packs, speech, voicefx
+from . import audio, clone, compat, importer, murmur, packs, speech, voicefx
 from .backends import SynthEngine
 from .backends.edge import EDGE_VOICES
 from .catalog import CatalogError
@@ -29,8 +29,17 @@ from .store import VoiceError, VoiceStore
 MAX_BODY_BYTES = 64 * 1024 * 1024
 CORS_HEADERS = {
     "Access-Control-Allow-Origin": "*",
-    "Access-Control-Allow-Headers": "Authorization, Content-Type",
+    "Access-Control-Allow-Headers": (
+        "Authorization, Content-Type, X-Microsoft-OutputFormat, "
+        "xi-api-key, Ocp-Apim-Subscription-Key"
+    ),
     "Access-Control-Allow-Methods": "GET, POST, PATCH, DELETE, OPTIONS",
+    "Access-Control-Expose-Headers": (
+        "X-Voiceforge-Backend, X-Voiceforge-Voice, X-Voiceforge-Persona, "
+        "X-Voiceforge-Emotion, X-Voiceforge-Segments, X-Voiceforge-Words, "
+        "X-Voiceforge-Note, X-Voiceforge-Stream, X-Voiceforge-Sample-Rate, X-Voiceforge-Channels"
+    ),
+    "Access-Control-Max-Age": "86400",
 }
 
 HELP = {
@@ -46,6 +55,11 @@ HELP = {
         "GET /v1/models": "OpenAI 风格的模型列表（客户端探测用）",
         "POST /v1/audio/speech": "OpenAI 兼容语音合成：{model,input,voice,response_format,speed}；stream=true 可逐句流式返回",
         "POST /v1/audio/speech（stream）": "流式：stream_format=ndjson（每句一条 JSON+base64 wav+词级时间戳）或 pcm（裸 16-bit PCM）",
+        "GET|POST /tts": "通用兼容接口：text/voice/format/speed 或 GPT-SoVITS 字段，返回音频",
+        "GET|POST /api/tts": "/tts 的别名，兼容 ChatWaifu / AI-vtuber / Edge TTS 客户端",
+        "GET /voice": "通用音色列表（同时返回 voices/data/默认音色）",
+        "POST /cognitiveservices/v1": "Azure TTS 兼容：请求体为 SSML，按 X-Microsoft-OutputFormat 返回音频",
+        "POST /v1/text-to-speech/{voice_id}": "ElevenLabs 兼容：{text}，返回 mp3",
         "POST /v1/audio/transcriptions": "OpenAI 兼容语音识别（multipart: file + language，代理到本地 ASR）",
         "POST /v1/audio/plan": "只返回分句/停顿/语速/情绪计划，不合成音频（给 Live2D 口型同步）",
         "POST /v1/pet/murmur": "桌宠自言自语/吐槽：{event, speak?, voice?}，文本内嵌 [joy]/[laugh] 等标记",
@@ -210,6 +224,29 @@ def make_handler(app: App):
                 raise VoiceError("请求体应为 JSON 对象")
             return data
 
+        def _body_params(self) -> dict:
+            """兼容 JSON、表单、multipart 和纯文本；只取文本字段。"""
+            raw = self._read_body()
+            if not raw:
+                return {}
+            content_type = (self.headers.get("Content-Type") or "").lower()
+            if "multipart/form-data" in content_type:
+                fields, _files = parse_form(raw, self.headers.get("Content-Type", ""))
+                return fields
+            text = raw.decode("utf-8", "replace")
+            if "application/json" in content_type or text.lstrip().startswith("{"):
+                try:
+                    data = json.loads(text)
+                except json.JSONDecodeError as exc:
+                    raise VoiceError(f"请求体不是合法 JSON：{exc}") from exc
+                return data if isinstance(data, dict) else {}
+            if "x-www-form-urlencoded" in content_type or "=" in text:
+                return {
+                    key: values[-1]
+                    for key, values in urllib.parse.parse_qs(text, keep_blank_values=True).items()
+                }
+            return {"text": text.strip()}
+
         def _authorized(self) -> bool:
             token = app.cfg.server.token
             if not token:
@@ -290,6 +327,22 @@ def make_handler(app: App):
             if seg == ["v1", "models"] and method == "GET":
                 self._json({"object": "list", "data": [{"id": "voiceforge", "object": "model", "owned_by": "local"}]})
                 return
+            # ---------- 通用桌宠协议兼容 ----------
+            if seg in (["tts"], ["api", "tts"], ["v1", "tts"], ["api", "v1", "tts"]) and method in ("GET", "POST"):
+                self._compat_tts(query)
+                return
+            if seg in (["voice"], ["voices"], ["api", "voices"], ["v1", "audio", "voices"]) and method == "GET":
+                self._compat_voices()
+                return
+            if seg == ["cognitiveservices", "v1"] and method == "POST":
+                self._azure_tts()
+                return
+            if len(seg) == 3 and seg[:2] == ["v1", "text-to-speech"] and method == "POST":
+                self._elevenlabs_tts(seg[2], query)
+                return
+            if len(seg) == 4 and seg[:2] == ["v1", "text-to-speech"] and seg[3] == "stream" and method == "POST":
+                self._elevenlabs_tts(seg[2], query)
+                return
             if seg == ["v1", "voice-packs"] and method == "GET":
                 q = (query.get("q") or [""])[0].strip()
                 self._json({"data": packs.search_packs(q, app.cfg)})
@@ -356,18 +409,168 @@ def make_handler(app: App):
         # ---------- 语音合成 ----------
 
         def _speech(self, query: dict | None = None) -> None:
+            self._speech_payload(self._body_json(), query or {})
+
+        @staticmethod
+        def _param(params: dict, *names: str, default=None):
+            for name in names:
+                value = params.get(name)
+                if value not in (None, ""):
+                    return value
+            return default
+
+        def _compat_tts(self, query: dict) -> None:
+            """通用 /tts、/api/tts：兼容 GPT-SoVITS、Edge TTS 和普通 text= 客户端。"""
+            params = {key: values[-1] for key, values in query.items()}
+            if self.command != "GET":
+                params.update(self._body_params())
+            text = str(self._param(params, "text", "input", "message", "content", "prompt", "say", "ssml") or "").strip()
+            if not text:
+                raise VoiceError("缺少 text（要读的文本）")
+
+            parsed = compat.parse_ssml(text) if "<speak" in text.lower() else None
+            if parsed is not None:
+                text = parsed.text or text
+
+            voice = self._param(params, "voice", "voice_id", "voiceId", "speaker", "speaker_id", "speakerId")
+            if not voice and parsed is not None:
+                voice = parsed.voice
+            ref_path = self._param(params, "ref_audio_path", "refer_wav_path")
+            if not voice and ref_path:
+                for profile in app.store.list():
+                    reference = profile.files.get("reference")
+                    if reference and str(reference) == str(ref_path):
+                        voice = profile.id
+                        break
+
+            fmt = compat.normalize_format(
+                self._param(params, "response_format", "format", "media_type", "audio_format", "output_format")
+            ) or "wav"
+            speed = compat.parse_speed(self._param(params, "speed", "rate", "speed_ratio", "time_scale", "timeScale"))
+            if speed is None and parsed is not None:
+                speed = parsed.speed
+            pitch_value = self._param(params, "pitch", "pitch_shift", "pitchShift")
+            pitch_shift, edge_pitch = compat.parse_pitch(pitch_value)
+            if pitch_shift is None and edge_pitch is None and parsed is not None:
+                pitch_shift, edge_pitch = parsed.pitch_shift, parsed.edge_pitch
+            volume = compat.parse_volume(self._param(params, "volume", "gain", "loudness"))
+            if volume is None and parsed is not None:
+                volume = parsed.volume
+
+            body = {
+                "input": text,
+                "voice": voice,
+                "response_format": fmt,
+                "speed": speed,
+            }
+            if pitch_shift is not None:
+                body["pitch_shift"] = pitch_shift
+            if edge_pitch is not None:
+                body["edge_pitch"] = edge_pitch
+            if volume is not None:
+                body["volume"] = volume
+            for key in SPEECH_OPTION_KEYS:
+                if key in params:
+                    body[key] = params[key]
+            if params.get("stream") is not None:
+                body["stream"] = params["stream"]
+            self._speech_payload(body, query)
+
+        def _compat_voices(self) -> None:
+            """给 GPT-SoVITS / ElevenLabs / 通用客户端看的简单音色列表。"""
+            profiles = app.store.list()
+            items = []
+            for profile in profiles:
+                items.append(
+                    {
+                        "id": profile.id,
+                        "voice_id": profile.id,
+                        "name": profile.name,
+                        "character": profile.character,
+                        "backend": profile.kind,
+                        "kind": profile.kind,
+                        "ready": _summarize(profile)["ready"],
+                        "labels": {"description": profile.character or profile.name},
+                    }
+                )
+            for edge_voice in EDGE_VOICES:
+                if any(item["id"] == edge_voice["id"] for item in items):
+                    continue
+                items.append(
+                    {
+                        "id": edge_voice["id"],
+                        "voice_id": edge_voice["id"],
+                        "name": edge_voice["label"],
+                        "character": edge_voice["label"],
+                        "backend": "edge",
+                        "kind": "edge",
+                        "ready": app.engine.edge.available(),
+                        "labels": {"description": edge_voice["label"]},
+                    }
+                )
+            default = app.resolve_voice(None).id if profiles else (EDGE_VOICES[0]["id"] if EDGE_VOICES else "default")
+            self._json({"voices": items, "data": items, "default": default})
+
+        def _azure_tts(self) -> None:
+            """Azure Speech 兼容：请求体是 SSML，按 X-Microsoft-OutputFormat 返回音频。"""
+            raw = self._read_body().decode("utf-8", "replace")
+            if not raw.strip():
+                raise VoiceError("缺少 SSML 请求体")
+            parsed = compat.parse_ssml(raw)
+            if not parsed.text:
+                raise VoiceError("SSML 里没有可朗读的文本")
+            output_format = self.headers.get("X-Microsoft-OutputFormat", "")
+            body = {
+                "input": parsed.text,
+                "voice": parsed.voice,
+                "response_format": compat.azure_format(output_format),
+            }
+            if parsed.speed is not None:
+                body["speed"] = parsed.speed
+            if parsed.pitch_shift is not None:
+                body["pitch_shift"] = parsed.pitch_shift
+            if parsed.edge_pitch is not None:
+                body["edge_pitch"] = parsed.edge_pitch
+            if parsed.volume is not None:
+                body["volume"] = parsed.volume
+            self._speech_payload(body, {})
+
+        def _elevenlabs_tts(self, voice_id: str, query: dict) -> None:
+            """ElevenLabs 兼容：POST /v1/text-to-speech/{voice_id}，返回 mp3。"""
             body = self._body_json()
+            body["input"] = body.get("input") or body.get("text") or ""
+            body["voice"] = body.get("voice") or voice_id
+            output_format = (query.get("output_format") or [""])[0]
+            body["response_format"] = compat.normalize_format(output_format) or "mp3"
+            self._speech_payload(body, query)
+
+        def _speech_payload(self, body: dict, query: dict) -> None:
             text = str(body.get("input") or body.get("text") or "").strip()
             if not text:
                 raise VoiceError("缺少 input（要读的文本）")
-            fmt = str(body.get("response_format") or "wav").lower()
-            speed = body.get("speed")
+            parsed = compat.parse_ssml(text) if "<speak" in text.lower() else None
+            if parsed is not None:
+                text = parsed.text or text
+            fmt = compat.normalize_format(body.get("response_format") or body.get("format")) or "wav"
+            speed = compat.parse_speed(body.get("speed"))
             # 桌宠常把 voice 填成 alloy/nova 这类默认名，找不到就退回默认音色，别让请求失败
             voice_ref = body.get("voice") or None
-            if voice_ref and app.store.find(str(voice_ref)) is None:
-                voice_ref = None
             options = _speech_options(body)
-            query = query or {}
+            if parsed is not None:
+                if not voice_ref:
+                    voice_ref = parsed.voice or None
+                if speed is None:
+                    speed = parsed.speed
+                if parsed.pitch_shift is not None and "pitch_shift" not in options:
+                    options["pitch_shift"] = parsed.pitch_shift
+                if parsed.edge_pitch is not None and "edge_pitch" not in options:
+                    options["edge_pitch"] = parsed.edge_pitch
+                if parsed.volume is not None and "volume" not in options:
+                    options["volume"] = parsed.volume
+            if voice_ref and app.store.find(str(voice_ref)) is None:
+                if compat.is_edge_voice(str(voice_ref)):
+                    options.setdefault("edge_voice", str(voice_ref))
+                voice_ref = None
             stream_flag = body.get("stream")
             if stream_flag is None:
                 stream_flag = (query.get("stream") or ["0"])[0]
@@ -611,10 +814,19 @@ def make_handler(app: App):
         def _voices(self, method: str, rest: list[str], query: dict) -> None:
             if not rest:
                 if method == "GET":
+                    items = [_summarize(p) for p in app.store.list()]
                     self._json(
                         {
                             "object": "list",
-                            "data": [_summarize(p) for p in app.store.list()],
+                            "data": items,
+                            "voices": [
+                                {
+                                    "voice_id": item["id"],
+                                    "name": item["name"],
+                                    "labels": {"description": item.get("character") or item["name"]},
+                                }
+                                for item in items
+                            ],
                             "default": (app.store.list()[0].id if app.store.list() else None),
                         }
                     )

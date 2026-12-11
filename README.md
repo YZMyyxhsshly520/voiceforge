@@ -172,6 +172,55 @@ curl.exe -X POST http://127.0.0.1:8765/v1/audio/speech `
 | POST | `/v1/pet/murmur` | 自言自语/吐槽，可带 `speak: true` |
 | POST | `/v1/audio/transcriptions` | OpenAI 兼容 ASR（需启用本地 SenseVoice） |
 
+## 兼容其他桌宠
+
+除了 OpenAI 协议，服务还内置了桌宠圈常见的几种接口，同一个端口即可切换：
+
+| 协议 / 客户端 | 接口 |
+|---|---|
+| OpenAI TTS（VPet、AIRI、SillyTavern 等） | `POST /v1/audio/speech` |
+| GPT-SoVITS / Edge TTS / 通用 `text=` 客户端 | `GET/POST /tts`、`/api/tts`、`/v1/tts` |
+| Azure Speech | `POST /cognitiveservices/v1`（SSML） |
+| ElevenLabs | `POST /v1/text-to-speech/{voice_id}`、`/stream` |
+| 音色列表 | `GET /voice`、`/voices`、`/api/voices`、`/v1/audio/voices` |
+
+通用接口同时接受 JSON、`application/x-www-form-urlencoded`、`multipart/form-data` 和 URL 查询参数，字段名会自动归一：
+
+| 用途 | 可用字段 |
+|---|---|
+| 文本 | `text`、`input`、`message`、`content`、`prompt`、`ssml` |
+| 音色 | `voice`、`voice_id`、`speaker`、`speaker_id` |
+| 格式 | `format`、`response_format`、`media_type`、`audio_format`、`output_format` |
+| 语速 | `speed`、`rate`、`speed_ratio`、`time_scale`（支持 `+10%`） |
+| 音高 | `pitch`、`pitch_shift`（支持 `+2Hz`、`+2st`） |
+| 音量 | `volume`、`gain`、`loudness`（支持 `+2dB`） |
+
+示例：
+
+```powershell
+# GET，最简单
+curl.exe "http://127.0.0.1:8765/tts?text=你好呀&voice=zh-CN-XiaoxiaoNeural&format=wav" --output hello.wav
+
+# POST 表单，兼容 Edge TTS / ChatWaifu 风格
+curl.exe -X POST http://127.0.0.1:8765/api/tts `
+  -H "Content-Type: application/x-www-form-urlencoded" `
+  --data-urlencode "text=你好呀" --data-urlencode "speaker=alloy" --data-urlencode "media_type=mp3" `
+  --output hello.mp3
+
+# Azure SSML
+curl.exe -X POST http://127.0.0.1:8765/cognitiveservices/v1 `
+  -H "Content-Type: application/ssml+xml" `
+  -H "X-Microsoft-OutputFormat: riff-24khz-16bit-mono-pcm" `
+  --data-binary "@ssml.xml" --output azure.wav
+
+# ElevenLabs 风格
+curl.exe -X POST http://127.0.0.1:8765/v1/text-to-speech/alloy `
+  -H "Content-Type: application/json" `
+  -d '{\"text\":\"你好呀\"}' --output eleven.mp3
+```
+
+`ref_audio_path` 会尝试匹配已有的音色档案；匹配不到时使用默认音色，不会让请求失败。所有接口都带 CORS 头，浏览器里的桌宠前端可以直接调用。
+
 ## 情绪与变声器
 
 ### 情绪标记
@@ -272,6 +321,7 @@ voiceforge/
     edge.py          Edge TTS + WordBoundary
     mock.py          无声提示音兜底
   emotion.py         情绪标记、情绪样式、情绪强度
+  compat.py          GPT-SoVITS / Azure / ElevenLabs / 表单字段归一
   speech.py          文本清理、分句、韵律计划、口语填充、时间线估算
   voicefx.py         变声器预设
   fx.py              pedalboard 变调/混响/限幅

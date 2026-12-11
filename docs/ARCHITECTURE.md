@@ -130,6 +130,7 @@ sequenceDiagram
 | 模块 | 职责 | 关键点 |
 |---|---|---|
 | `voiceforge/server.py` | HTTP 路由、OpenAI 兼容、鉴权、响应头、流式输出 | 请求级参数覆盖档案参数 |
+| `voiceforge/compat.py` | 协议兼容、SSML、字段归一 | GPT-SoVITS / Azure / ElevenLabs / 表单 |
 | `voiceforge/backends/engine.py` | 链路选择、分句合成、流式生成、变声/后处理、时间戳 | 唯一知道“如何把文本变成音频”的地方 |
 | `voiceforge/backends/gptsovits.py` | GPT-SoVITS HTTP 后端 | 支持参考音频、语种、采样参数 |
 | `voiceforge/backends/rvc.py` | RVC 音色转换 | 输入 wav，输出目标音色 |
@@ -163,6 +164,31 @@ gptsovits → rvc → edge → mock
 4. 全部失败时返回 `503`，响应体包含每个后端的失败原因。
 
 `edge` 是唯一需要联网的后端；不希望联网时把 `edge` 从链路移除即可。
+
+## 5.1 协议兼容层
+
+`compat.py` 负责把不同桌宠生态的请求归一成同一条合成管线：
+
+| 入口 | 兼容对象 | 处理方式 |
+|---|---|---|
+| `POST /v1/audio/speech` | OpenAI / VPet / AIRI / SillyTavern | 保持 OpenAI 字段，额外接受 `voiceforge_options` |
+| `GET/POST /tts` | GPT-SoVITS / Edge TTS / 通用客户端 | `text`、`ref_audio_path`、`media_type` 等字段映射 |
+| `GET/POST /api/tts`、`/v1/tts` | ChatWaifu / AI-vtuber 等 | 与 `/tts` 共用实现 |
+| `POST /cognitiveservices/v1` | Azure Speech | 解析 SSML 的 `voice`、`prosody rate/pitch/volume`、`break` |
+| `POST /v1/text-to-speech/{id}` | ElevenLabs | `{text}` + `voice_id` 映射到音色档案或 Edge 音色 |
+| `GET /voice`、`/voices`、`/api/voices`、`/v1/audio/voices` | GPT-SoVITS / ElevenLabs / 通用 | 同时返回 `voices`、`data` 和 `default` |
+
+归一规则：
+
+- 文本：`text` / `input` / `message` / `content` / `prompt` / `ssml`。
+- 音色：`voice` / `voice_id` / `speaker` / `speaker_id`；Edge 音色名会写入 `options.edge_voice`。
+- 格式：`format` / `response_format` / `media_type` / `audio_format` / `output_format`。
+- 语速：`speed` / `rate` / `speed_ratio` / `time_scale`；支持 `+10%`、`slow`、`1.2`。
+- 音高：`pitch` / `pitch_shift`；支持 `+2Hz` 与 `+2st`（半音）。
+- 音量：`volume` / `gain` / `loudness`；支持 `+2dB` 与 `loud`。
+- 请求体：JSON、`application/x-www-form-urlencoded`、`multipart/form-data`、纯文本。
+
+兼容层只做字段转换，最终仍调用 `_speech_payload`，因此情绪、流式、变声器和降级逻辑对全部入口一致生效。
 
 ## 6. 流式协议
 
@@ -293,7 +319,8 @@ PCM 适合直接喂音频设备；需要字幕/口型时用 NDJSON。
 - `tests/test_stream.py`：流式分句、NDJSON、PCM、快速起播。
 - `tests/test_voicefx.py`：变声器预设和 wav 有效性。
 - `tests/test_services.py`：VPet 设置补丁、服务状态。
-- `tests/test_server.py`：HTTP 路由、OpenAI 兼容、错误处理。
+- `tests/test_http.py`：HTTP 路由、OpenAI 兼容、通用 `/tts`、Azure SSML、ElevenLabs 兼容。
+- `tests/test_compat.py`：SSML、语速/音高/音量、格式别名。
 
 CI 使用 `windows-latest` + Python 3.12，安装运行依赖后执行：
 
