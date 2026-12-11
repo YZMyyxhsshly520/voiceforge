@@ -1,0 +1,11 @@
+{
+  "enabled": true,
+  "url": "http://127.0.0.1:9883",
+  "reachable": false,
+  "model": "iic/SenseVoiceSmall",
+  "language": "auto",
+  "python": "D:/voiceforge-engines/venv/Scripts/python.exe",
+  "script": "tools/asr_server.py",
+  "state": "enabled",
+  "enable": "py -3.14 -m voiceforge asr enable --yes"
+}

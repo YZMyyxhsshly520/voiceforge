@@ -1,0 +1,13 @@
+{
+  "_说明": "my-neuro 接入：控制面板 → 云端配置 → 云端 TTS（默认那栏写的是 SiliconFlow）。它要求「API Key / 接口 URL / 模型 / 音色」，把下面这些填进去即可，不需要本地 5000 端口的 GPT-SoVITS。",
+  "_前置": "先启动 voiceforge：py -3.14 -m voiceforge serve；再用 py -3.14 -m voiceforge voices 看音色 id。",
+  "api_key": "voiceforge",
+  "base_url": "http://127.0.0.1:8765/v1",
+  "endpoint_if_needs_full_url": "http://127.0.0.1:8765/v1/audio/speech",
+  "model": "voiceforge",
+  "voice": "桌宠助理-晓晓（内置 Edge 晓晓；留空也会默认用它）",
+  "response_format": "wav",
+  "_人声": "默认用内置 Edge 晓晓 + xiaoxiao 语气（语速 +3%、音高 0Hz、停顿略收紧、0.6% 轻混响）；voiceforge 会按句合成、句间停顿、响度归一和轻压缩。",
+  "_变声器": "默认 crisp（清晰清脆）。可选 voice_changer：off/crisp/cute/deep/chipmunk/robot/radio/alien/whisper；也可以运行 voiceforge changer robot 改默认音色。",
+  "_注意": "my-neuro 的 TTS 优先级是 字节 > 阿里云 > 云端 > 本地，接 voiceforge 时只开「云端 TTS」这一项。"
+}

@@ -1,0 +1,36 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+env/
+
+# Local configuration / secrets
+.env
+.env.*
+*.local.json
+voiceforge.local.json
+
+# Runtime data: models, voices, generated audio, logs
+data/*
+!data/install/
+!data/install/**
+*.log
+*.pth
+*.pt
+*.index
+*.onnx
+*.safetensors
+*.bin
+*.wav
+*.mp3
+*.mp4
+*.zip
+*.7z
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

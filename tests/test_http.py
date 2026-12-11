@@ -1,0 +1,227 @@
+"""HTTP 端到端测试：不依赖任何模型，用 mock 后端验证整条链路。"""
+
+from __future__ import annotations
+
+import http.client
+import json
+import tempfile
+import threading
+import unittest
+import urllib.parse
+from pathlib import Path
+
+from voiceforge import audio
+from voiceforge.config import AppConfig
+from voiceforge.server import serve
+
+
+class HttpTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.cfg = AppConfig(data_dir=str(self.root / "data"))
+        self.cfg.backend.gptsovits_url = "http://127.0.0.1:1"
+        self.cfg.backend.rvc_url = "http://127.0.0.1:1"
+        self.httpd = serve(self.cfg, host="127.0.0.1", port=0)
+        self.port = self.httpd.server_address[1]
+        self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
+        self.thread.start()
+
+    def tearDown(self) -> None:
+        self.httpd.shutdown()
+        self.httpd.server_close()
+        self.thread.join(timeout=5)
+        self.tmp.cleanup()
+
+    def request(self, method: str, path: str, payload=None, headers=None, raw=None):
+        body = raw
+        hdrs = dict(headers or {})
+        if payload is not None:
+            body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+            hdrs["Content-Type"] = "application/json"
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=15)
+        conn.request(method, path, body=body, headers=hdrs)
+        response = conn.getresponse()
+        data = response.read()
+        result = (response.status, {k.lower(): v for k, v in response.getheaders()}, data)
+        conn.close()
+        return result
+
+    def test_health(self) -> None:
+        status, _headers, data = self.request("GET", "/health")
+        self.assertEqual(status, 200)
+        payload = json.loads(data)
+        self.assertTrue(payload["ok"])
+        self.assertEqual(payload["voices"], 0)
+        # 引擎状态要能在 /health 里看到，安装插件时靠它轮询
+        names = [item["name"] for item in payload["engines"]]
+        self.assertEqual(names[:2], ["gptsovits", "rvc"])
+        self.assertIn("asr", names)
+
+    def test_engines_listing(self) -> None:
+        status, _headers, data = self.request("GET", "/v1/engines")
+        self.assertEqual(status, 200)
+        names = [item["name"] for item in json.loads(data)["data"]]
+        self.assertEqual(names[:2], ["gptsovits", "rvc"])
+        self.assertIn("asr", names)
+
+    def test_models(self) -> None:
+        status, _headers, data = self.request("GET", "/v1/models")
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(data)["data"][0]["id"], "voiceforge")
+
+    def test_voice_packs_catalog(self) -> None:
+        status, _headers, data = self.request("GET", "/v1/voice-packs")
+        self.assertEqual(status, 200)
+        items = json.loads(data)["data"]
+        self.assertTrue(items)
+        self.assertTrue(any(item["provider"] == "github" for item in items))
+
+    def test_personas_and_plan(self) -> None:
+        status, _headers, data = self.request("GET", "/v1/personas")
+        self.assertEqual(status, 200)
+        self.assertIn("companion", [item["key"] for item in json.loads(data)["data"]])
+
+        status, _headers, data = self.request(
+            "POST",
+            "/v1/audio/plan",
+            {"input": "你好呀？今天天气不错。", "persona": "companion"},
+        )
+        self.assertEqual(status, 200)
+        plan = json.loads(data)["data"]
+        self.assertEqual(plan["persona"], "companion")
+        self.assertEqual(len(plan["segments"]), 2)
+        for item in plan["segments"]:
+            self.assertIn("pause", item)
+            self.assertIn("speed", item)
+            self.assertIn("gain", item)
+            self.assertIn("emotion", item)
+
+    def test_speech_without_any_voice(self) -> None:
+        status, headers, data = self.request(
+            "POST", "/v1/audio/speech", {"model": "x", "input": "你好", "voice": "alloy"}
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(headers["content-type"], "audio/wav")
+        self.assertTrue(data.startswith(b"RIFF"))
+        self.assertEqual(headers["x-voiceforge-backend"], "mock")
+
+    def test_import_then_speak_then_delete(self) -> None:
+        wav = self.root / "ref.wav"
+        wav.write_bytes(audio.tone_wav_bytes(2.0))
+        status, _headers, data = self.request(
+            "POST",
+            "/v1/voices",
+            {"name": "初音未来", "character": "初音未来", "reference": str(wav), "consent": True, "ref_text": "你好"},
+        )
+        self.assertEqual(status, 201, data)
+        profile = json.loads(data)
+        self.assertEqual(profile["kind"], "reference")
+        self.assertTrue(profile["ready"])
+
+        status, _headers, data = self.request("GET", "/v1/voices")
+        listing = json.loads(data)
+        self.assertEqual(len(listing["data"]), 1)
+        voice_id = listing["default"]
+
+        status, headers, data = self.request(
+            "POST", "/v1/audio/speech", {"input": "测试一下", "voice": voice_id}
+        )
+        self.assertEqual(status, 200)
+        self.assertTrue(data.startswith(b"RIFF"))
+        # GPT-SoVITS 连不上，降级到 mock 并带上说明
+        self.assertTrue(headers.get("x-voiceforge-note"))
+
+        status, _headers, data = self.request("GET", f"/v1/voices/{urllib.parse.quote(voice_id)}/preview")
+        self.assertEqual(status, 200)
+        self.assertTrue(data.startswith(b"RIFF"))
+
+        status, _headers, _data = self.request(
+            "PATCH", f"/v1/voices/{urllib.parse.quote(voice_id)}", {"params": {"pitch": 5}}
+        )
+        self.assertEqual(status, 200)
+
+        status, _headers, _data = self.request("DELETE", f"/v1/voices/{urllib.parse.quote(voice_id)}")
+        self.assertEqual(status, 200)
+        status, _headers, data = self.request("GET", "/v1/voices")
+        self.assertEqual(json.loads(data)["data"], [])
+
+    def test_upload_multipart(self) -> None:
+        from voiceforge.multipart import encode_form
+
+        wav = audio.tone_wav_bytes(2.0)
+        body, content_type = encode_form(
+            {"name": "上传音色", "consent": "true", "character": "测试角色"},
+            [("reference", "ref.wav", wav)],
+        )
+        status, _headers, data = self.request(
+            "POST", "/v1/voices/import/upload", raw=body, headers={"Content-Type": content_type}
+        )
+        self.assertEqual(status, 201, data)
+        self.assertEqual(json.loads(data)["kind"], "reference")
+
+    def test_convert_requires_rvc(self) -> None:
+        from voiceforge.multipart import encode_form
+
+        body, content_type = encode_form({"voice": "x"}, [("file", "in.wav", audio.tone_wav_bytes(1.0))])
+        status, _headers, data = self.request(
+            "POST", "/convert", raw=body, headers={"Content-Type": content_type}
+        )
+        self.assertEqual(status, 503)
+        self.assertIn("RVC", json.loads(data)["error"]["message"])
+
+    def test_bad_json(self) -> None:
+        status, _headers, data = self.request(
+            "POST", "/v1/audio/speech", raw=b"{oops", headers={"Content-Type": "application/json"}
+        )
+        self.assertEqual(status, 400)
+
+
+class AuthTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.cfg = AppConfig(data_dir=str(Path(self.tmp.name) / "data"))
+        self.cfg.server.token = "secret"
+        self.cfg.backend.gptsovits_url = "http://127.0.0.1:1"
+        self.cfg.backend.rvc_url = "http://127.0.0.1:1"
+        self.httpd = serve(self.cfg, host="127.0.0.1", port=0)
+        self.port = self.httpd.server_address[1]
+        self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
+        self.thread.start()
+
+    def tearDown(self) -> None:
+        self.httpd.shutdown()
+        self.httpd.server_close()
+        self.thread.join(timeout=5)
+        self.tmp.cleanup()
+
+    def request(self, method: str, path: str, payload=None, headers=None):
+        body = None
+        hdrs = dict(headers or {})
+        if payload is not None:
+            body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+            hdrs["Content-Type"] = "application/json"
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=15)
+        conn.request(method, path, body=body, headers=hdrs)
+        response = conn.getresponse()
+        data = response.read()
+        status = response.status
+        conn.close()
+        return status, data
+
+    def test_write_requires_token(self) -> None:
+        status, _data = self.request("POST", "/v1/voices", {"name": "x", "consent": True})
+        self.assertEqual(status, 401)
+        status, _data = self.request("POST", "/v1/audio/speech", {"input": "hi"})
+        self.assertEqual(status, 401)
+        status, _data = self.request(
+            "POST", "/v1/audio/speech", {"input": "hi"}, headers={"Authorization": "Bearer secret"}
+        )
+        self.assertEqual(status, 200)
+        # GET 不要求 token，方便面板/桌宠探测
+        status, _data = self.request("GET", "/health")
+        self.assertEqual(status, 200)
+
+
+if __name__ == "__main__":
+    unittest.main()

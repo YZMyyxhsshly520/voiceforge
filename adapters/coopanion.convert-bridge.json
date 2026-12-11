@@ -1,0 +1,17 @@
+{
+  "_说明": "Coopanion 接入有两条路：A) 它自身支持自定义 TTS 时，当成 OpenAI 兼容地址填；B) 沿用 cortico-world-* 插件协议时，把插件里写死的 RVC 地址换到 voiceforge 的 /convert。",
+  "A_openai_tts": {
+    "base_url": "http://127.0.0.1:8765/v1",
+    "model": "voiceforge",
+    "voice": "音色 id"
+  },
+  "B_convert_bridge": {
+    "method": "POST",
+    "url": "http://127.0.0.1:8765/convert",
+    "content_type": "multipart/form-data",
+    "fields": ["voice", "pitch", "indexRate", "protect", "separator", "format"],
+    "file_field": "file",
+    "_说明": "字段与 cortico-world-rvc-for-coopanion 的 POST /convert 一致；voiceforge 负责转发到 127.0.0.1:9881，RVC 没启动时返回 503。"
+  },
+  "_音色对齐": "RVC 插件按 .pth 文件名找音色：把同一个 .pth 放进它的 voicesDir，并在音色档案里加 params.rvc_voice=<该文件名>，两边就对上了。"
+}

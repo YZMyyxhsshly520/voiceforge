@@ -1,0 +1,140 @@
+{
+  "data_dir": "data",
+  "server": {
+    "host": "127.0.0.1",
+    "port": 8765,
+    "token": ""
+  },
+  "backend": {
+    "chain": [
+      "gptsovits",
+      "rvc",
+      "edge",
+      "mock"
+    ],
+    "gptsovits_url": "http://127.0.0.1:5000",
+    "gptsovits_style": "v2",
+    "gptsovits_timeout": 120.0,
+    "base_tts_url": "",
+    "base_tts_key": "",
+    "base_tts_model": "FunAudioLLM/CosyVoice2-0.5B",
+    "base_tts_voice": "anna",
+    "rvc_url": "http://127.0.0.1:9881",
+    "rvc_token": "",
+    "rvc_timeout": 180.0,
+    "edge_enabled": true,
+    "edge_voice": "zh-CN-XiaoxiaoNeural",
+    "edge_pitch": 0,
+    "edge_timeout": 30.0,
+    "mock_sample_rate": 22050
+  },
+  "catalog": {
+    "hf_limit": 12,
+    "hf_base": "https://huggingface.co",
+    "github_search": true,
+    "allow_web_samples": false,
+    "http_timeout": 20.0,
+    "user_agent": "voiceforge/0.1 (+local desktop-pet voice service)"
+  },
+  "asr": {
+    "enabled": true,
+    "url": "http://127.0.0.1:9883",
+    "model": "iic/SenseVoiceSmall",
+    "language": "auto",
+    "timeout": 120.0
+  },
+  "speech": {
+    "normalize": true,
+    "strip_markup": true,
+    "strip_stage_directions": true,
+    "segment": true,
+    "segment_rvc": false,
+    "max_chars": 42,
+    "min_chars": 5,
+    "persona": "xiaoxiao",
+    "prosody": true,
+    "emotion": "",
+    "emotion_strength": 0.65,
+    "oral": 0.38,
+    "voice_changer": "crisp",
+    "pause_scale": 0.95,
+    "comma_pause": 0.12,
+    "sentence_pause": 0.26,
+    "paragraph_pause": 0.46,
+    "pause_jitter": 0.22,
+    "temperature": 0.94,
+    "top_p": 0.9,
+    "top_k": 15,
+    "repetition_penalty": 1.35,
+    "fragment_interval": 0.22,
+    "text_split_method": "cut5",
+    "speed_jitter": 0.05,
+    "sample_steps": null,
+    "fast_start": true,
+    "first_chars": 12,
+    "fx": true,
+    "pitch_shift": 0.0,
+    "fx_jitter": 0.035,
+    "reverb_mix": 0.006,
+    "humanize": true,
+    "loudness": -16.0,
+    "true_peak": -1.5,
+    "volume": 1.0,
+    "trim_silence": true
+  },
+  "engines": {
+    "gptsovits": {
+      "enabled": true,
+      "autostart": true,
+      "dir": "D:/voiceforge-engines/gptsovits",
+      "scripts": [
+        "api_v2.py",
+        "api.py",
+        "infer-web.py"
+      ],
+      "url": "",
+      "args": [],
+      "python": "D:/voiceforge-engines/venv/Scripts/python.exe",
+      "port": 5000,
+      "startup_timeout": 300.0,
+      "env": {
+        "PATH": "D:/voiceforge-engines/ffmpeg/bin;%PATH%",
+        "HF_ENDPOINT": "https://hf-mirror.com"
+      }
+    },
+    "rvc": {
+      "enabled": true,
+      "autostart": true,
+      "dir": "D:/voiceforge-engines/rvc",
+      "scripts": [
+        "server.py"
+      ],
+      "url": "",
+      "args": [
+        "--port",
+        "9881"
+      ],
+      "python": "D:/voiceforge-engines/venv-rvc/Scripts/python.exe",
+      "port": 9881,
+      "startup_timeout": 300.0,
+      "env": {}
+    },
+    "asr": {
+      "enabled": true,
+      "autostart": true,
+      "dir": ".",
+      "scripts": [
+        "tools/asr_server.py"
+      ],
+      "url": "",
+      "args": [
+        "--port",
+        "9883"
+      ],
+      "python": "D:/voiceforge-engines/venv/Scripts/python.exe",
+      "port": 9883,
+      "startup_timeout": 180.0,
+      "env": {}
+    }
+  }
+}
