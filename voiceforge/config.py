@@ -102,7 +102,7 @@ class SpeechConfig:
     segment_rvc: bool = False
     max_chars: int = 42
     min_chars: int = 5
-    # 角色语气：companion / lively / calm / cool
+    # 角色语气：xiaoxiao / companion / lively / calm / cool / cute / energetic / gentle / tsundere / narrator / sleepy
     persona: str = "companion"
     # 角色语气基准语速，句级微调再乘在它上面
     speed: float = 1.0
@@ -113,7 +113,7 @@ class SpeechConfig:
     emotion_strength: float = 0.65
     # 口语填充强度：对应 ChatTTS 的聊天感，0 关闭，越高越多「嗯/那个/笑声」
     oral: float = 0.0
-    # 变声器预设：off/cute/deep/chipmunk/robot/radio/alien/whisper
+    # 变声器预设：off/crisp/cute/deep/chipmunk/robot/radio/alien/whisper/child/ethereal/elder
     voice_changer: str = "off"
     # 停顿（秒）
     pause_scale: float = 1.0

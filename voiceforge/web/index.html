@@ -1,0 +1,301 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Voiceforge 声音调试台</title>
+<link rel="icon" href="/ui/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/ui/style.css">
+</head>
+<body>
+<div class="glow"></div>
+
+<header class="top">
+  <div class="brand">
+    <span class="logo">VF</span>
+    <div>
+      <h1>Voiceforge 声音调试台</h1>
+      <p>试听调参 · 音色克隆 · 音色转换 · 语音识别</p>
+    </div>
+  </div>
+  <div class="chips" id="chips">
+    <span class="chip muted">状态读取中…</span>
+  </div>
+</header>
+
+<div class="tokenbar">
+  <label>访问 token
+    <input id="token" type="password" autocomplete="off" placeholder="服务端没设 token 就留空">
+  </label>
+  <button id="refresh" class="ghost" type="button">刷新状态</button>
+  <a class="ghost link" href="/v1/pet/manifest" target="_blank" rel="noreferrer">接入清单 JSON</a>
+  <a class="ghost link" href="/v1/pet/adapters" target="_blank" rel="noreferrer">接入方式</a>
+</div>
+
+<nav class="tabs" id="tabs">
+  <button class="tab active" data-tab="synth" type="button">合成调试</button>
+  <button class="tab" data-tab="clone" type="button">音色克隆</button>
+  <button class="tab" data-tab="convert" type="button">音色转换</button>
+  <button class="tab" data-tab="asr" type="button">语音识别</button>
+  <button class="tab" data-tab="pet" type="button">接入 AI 宠物</button>
+</nav>
+
+<main>
+  <!-- ========== 合成调试 ========== -->
+  <section class="panel active" id="tab-synth">
+    <div class="grid two">
+      <div class="card">
+        <h2>合成与试听</h2>
+        <label class="field">文本
+          <textarea id="synth-text" rows="5">[joy]早上好！[laugh]今天也要一起加油呀。</textarea>
+          <small>支持情绪标记 [joy] [sad] [soft] [excited] [shy] [angry] [surprise] [tsundere] [sleepy] 等 17 种情绪，以及 [laugh] [sigh] [breath] [gasp] 等副语言标记。</small>
+        </label>
+
+        <div class="grid two compact">
+          <label class="field">音色
+            <select id="synth-voice"></select>
+          </label>
+          <label class="field">语气预设
+            <select id="synth-persona">
+              <option value="">跟随服务端</option>
+              <option value="xiaoxiao">xiaoxiao · 晓晓</option>
+              <option value="companion">companion · 陪伴</option>
+              <option value="lively">lively · 活泼</option>
+              <option value="calm">calm · 平静</option>
+              <option value="cool">cool · 清冷</option>
+              <option value="cute">cute · 软萌</option>
+              <option value="energetic">energetic · 元气</option>
+              <option value="gentle">gentle · 温柔治愈</option>
+              <option value="tsundere">tsundere · 傲娇</option>
+              <option value="narrator">narrator · 旁白</option>
+              <option value="sleepy">sleepy · 睡前低语</option>
+            </select>
+          </label>
+          <label class="field">情绪
+            <select id="synth-emotion">
+              <option value="">自动检测</option>
+              <option value="neutral">neutral · 平静</option>
+              <option value="joy">joy · 开心</option>
+              <option value="sad">sad · 低落</option>
+              <option value="soft">soft · 轻声</option>
+              <option value="excited">excited · 兴奋</option>
+              <option value="shy">shy · 害羞</option>
+              <option value="angry">angry · 生气</option>
+              <option value="surprise">surprise · 惊讶</option>
+              <option value="fear">fear · 害怕</option>
+              <option value="disgust">disgust · 嫌弃</option>
+              <option value="proud">proud · 得意</option>
+              <option value="confused">confused · 疑惑</option>
+              <option value="sleepy">sleepy · 困倦</option>
+              <option value="tsundere">tsundere · 傲娇</option>
+              <option value="love">love · 心动</option>
+              <option value="panic">panic · 慌张</option>
+              <option value="cold">cold · 冷淡</option>
+            </select>
+          </label>
+          <label class="field">变声器
+            <select id="synth-changer"></select>
+          </label>
+          <label class="field">格式
+            <select id="synth-format">
+              <option value="wav">wav</option>
+              <option value="mp3">mp3</option>
+            </select>
+          </label>
+        </div>
+        <div class="meta" id="emotion-meta"></div>
+
+        <div class="sliders">
+          <label class="field range">语速 <output id="out-speed">1.00</output>
+            <input id="synth-speed" type="range" min="0.5" max="2" step="0.05" value="1">
+          </label>
+          <label class="field range">音高（半音） <output id="out-pitch">0</output>
+            <input id="synth-pitch" type="range" min="-12" max="12" step="1" value="0">
+          </label>
+          <label class="field range">音量 <output id="out-volume">1.00</output>
+            <input id="synth-volume" type="range" min="0.2" max="2" step="0.05" value="1">
+          </label>
+          <label class="field range">情绪强度 <output id="out-emotion">0.65</output>
+            <input id="synth-emotion-strength" type="range" min="0" max="1" step="0.05" value="0.65">
+          </label>
+          <label class="field range">口语填充 <output id="out-oral">0.38</output>
+            <input id="synth-oral" type="range" min="0" max="1" step="0.02" value="0.38">
+          </label>
+        </div>
+
+        <div class="actions">
+          <button id="synth-go" class="primary" type="button">合成试听</button>
+          <a id="synth-download" class="ghost link disabled" download="voiceforge.wav">下载音频</a>
+        </div>
+        <div class="meta" id="synth-meta"></div>
+        <audio id="synth-audio" controls hidden></audio>
+      </div>
+
+      <div class="card soft">
+        <h2>当前音色库</h2>
+        <p class="hint" id="voice-count">读取中…</p>
+        <ul class="voice-list" id="voice-list"></ul>
+        <button id="voices-reload" class="ghost" type="button">重新读取音色</button>
+        <hr>
+        <h3>接入地址</h3>
+        <p class="hint">桌宠侧只需要认一个地址：</p>
+        <pre class="code" id="base-url">http://127.0.0.1:8765/v1</pre>
+      </div>
+    </div>
+  </section>
+
+  <!-- ========== 音色克隆 ========== -->
+  <section class="panel" id="tab-clone">
+    <div class="grid two">
+      <div class="card">
+        <h2>用参考音频克隆音色</h2>
+        <p class="hint">上传 3–10 秒干净人声，服务端会建立可复用的音色档案；有 RVC 权重时也可以一起上传。</p>
+        <form id="clone-form">
+          <label class="field">音色名称
+            <input id="clone-name" required placeholder="例如：桌宠助理-小雨">
+          </label>
+          <label class="field">角色描述
+            <input id="clone-character" placeholder="例如：温柔、语速偏慢的助手">
+          </label>
+          <label class="field">参考音频
+            <input id="clone-audio" type="file" accept="audio/*" required>
+          </label>
+          <label class="field">参考文本（可选）
+            <input id="clone-ref-text" placeholder="参考音频里说的那句话">
+          </label>
+          <details>
+            <summary>高级：RVC 权重（可选）</summary>
+            <label class="field">模型 .pth
+              <input id="clone-pth" type="file" accept=".pth">
+            </label>
+            <label class="field">索引 .index
+              <input id="clone-index" type="file" accept=".index">
+            </label>
+          </details>
+          <label class="check">
+            <input id="clone-consent" type="checkbox">
+            我确认拥有该声音的使用权，仅用于个人/授权场景
+          </label>
+          <div class="actions">
+            <button class="primary" type="submit">建立音色档案</button>
+          </div>
+        </form>
+        <div class="result" id="clone-result"></div>
+      </div>
+
+      <div class="card soft">
+        <h2>按角色名检索</h2>
+        <p class="hint">检索公开音源（GitHub / HuggingFace），确认授权后自动建档。</p>
+        <div class="inline">
+          <input id="search-q" placeholder="角色名，例如 miku / 原神">
+          <button id="search-go" class="ghost" type="button">检索</button>
+        </div>
+        <ul class="candidate-list" id="search-list"></ul>
+        <div class="result" id="search-result"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ========== 音色转换 ========== -->
+  <section class="panel" id="tab-convert">
+    <div class="grid two">
+      <div class="card">
+        <h2>RVC 音色转换</h2>
+        <p class="hint">上传一段源音频，用目标音色的 RVC 权重换声。需要 RVC 后端在线（默认 127.0.0.1:9881 或 cortico 插件）。</p>
+        <form id="convert-form">
+          <label class="field">源音频
+            <input id="convert-file" type="file" accept="audio/*" required>
+          </label>
+          <label class="field">目标音色
+            <select id="convert-voice"></select>
+          </label>
+          <div class="grid three compact">
+            <label class="field">变调 pitch
+              <input id="convert-pitch" type="number" value="0" step="1">
+            </label>
+            <label class="field">索引占比
+              <input id="convert-index-rate" type="number" value="0.75" step="0.05" min="0" max="1">
+            </label>
+            <label class="field">清辅音保护
+              <input id="convert-protect" type="number" value="0.33" step="0.03" min="0" max="0.5">
+            </label>
+          </div>
+          <div class="actions">
+            <button class="primary" type="submit">开始转换</button>
+            <a id="convert-download" class="ghost link disabled" download="converted.wav">下载结果</a>
+          </div>
+        </form>
+        <div class="result" id="convert-result"></div>
+        <audio id="convert-audio" controls hidden></audio>
+      </div>
+
+      <div class="card soft">
+        <h2>参数小抄</h2>
+        <ul class="tips">
+          <li><b>pitch</b>：男声→女声一般 +12，女声→男声 -12，同性别 0。</li>
+          <li><b>索引占比</b>：越高越贴近目标音色，但太高会有点电子味，0.6–0.8 比较稳。</li>
+          <li><b>清辅音保护</b>：0.3 左右能保住 s/sh 这类辅音，过高会削弱音色。</li>
+          <li>转换只换音色，不改语速和情绪；要改语气请回「合成调试」。</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- ========== 语音识别 ========== -->
+  <section class="panel" id="tab-asr">
+    <div class="grid two">
+      <div class="card">
+        <h2>本地语音识别</h2>
+        <p class="hint" id="asr-hint">把音频转成文字，代理到本地 SenseVoice。首次启用会下载模型。</p>
+        <form id="asr-form">
+          <label class="field">音频文件
+            <input id="asr-file" type="file" accept="audio/*" required>
+          </label>
+          <label class="field">语言
+            <select id="asr-language">
+              <option value="zh">中文 zh</option>
+              <option value="en">英文 en</option>
+              <option value="ja">日文 ja</option>
+              <option value="">自动</option>
+            </select>
+          </label>
+          <div class="actions">
+            <button class="primary" type="submit">开始识别</button>
+          </div>
+        </form>
+        <div class="result" id="asr-result"></div>
+      </div>
+
+      <div class="card soft">
+        <h2>识别结果</h2>
+        <textarea id="asr-text" rows="10" readonly placeholder="识别出来的文字会显示在这里"></textarea>
+        <div class="actions">
+          <button id="asr-copy" class="ghost" type="button">复制文本</button>
+          <button id="asr-to-synth" class="ghost" type="button">送到合成调试</button>
+        </div>
+        <audio id="asr-audio" controls hidden></audio>
+      </div>
+    </div>
+  </section>
+
+  <!-- ========== 接入 AI 宠物 ========== -->
+  <section class="panel" id="tab-pet">
+    <div class="card">
+      <h2>接入 AI 宠物</h2>
+      <p class="hint">
+        同一个端口同时提供 TTS、语音识别、音色克隆和 RVC 转换。Trae 官方宠物目前没有公开的自定义 TTS
+        输出接口：能填 TTS 地址时用 OpenAI 兼容地址；不能填时用 TRAE Work + Skill / Hooks 在本地调 HTTP。
+      </p>
+      <div class="actions">
+        <button id="pet-reload" class="ghost" type="button">刷新接入方式</button>
+        <a class="ghost link" href="/v1/pet/manifest" target="_blank" rel="noreferrer">打开 manifest</a>
+      </div>
+      <div id="pet-list" class="pet-list"></div>
+    </div>
+  </section>
+</main>
+
+<div class="toast" id="toast" hidden></div>
+<script src="/ui/app.js"></script>
+</body>
+</html>

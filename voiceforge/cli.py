@@ -9,7 +9,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import __version__, audio, catalog, clone as clone_mod, fx, importer, installer, packs, presets, voicefx
+from . import __version__, audio, catalog, clone as clone_mod, fx, importer, installer, packs, presets, speech, voicefx
 from . import asr as asr_mod
 from .backends.edge import EdgeTtsBackend
 from .catalog import CatalogError
@@ -82,6 +82,8 @@ def cmd_serve(args) -> int:
     host, port = httpd.server_address[0], httpd.server_address[1]
     print(f"voiceforge {__version__} 已启动：http://{host}:{port}")
     print(f"  OpenAI 兼容地址：http://{host}:{port}/v1   （base_url 填这个，model 随便写）")
+    print(f"  声音调试台：http://{host}:{port}/ui   （试听 / 克隆 / 转换 / 识别）")
+    print(f"  AI 宠物接入清单：http://{host}:{port}/v1/pet/manifest")
     print(f"  音色目录：{cfg.voices_dir}")
     print(f"  后端链路：{', '.join(cfg.backend.chain)}")
     print(f"    GPT-SoVITS → {cfg.backend.gptsovits_url or '(未配置)'}")
@@ -596,7 +598,7 @@ def build_parser() -> argparse.ArgumentParser:
     plan_parser = common("plan", "只预览分句、停顿、语速和情绪，不合成音频")
     plan_parser.add_argument("text", help="要分析的文本")
     plan_parser.add_argument("--voice", default="", help="音色 id/名称；留空用默认音色")
-    plan_parser.add_argument("--persona", choices=["xiaoxiao", "companion", "lively", "calm", "cool"], default=None)
+    plan_parser.add_argument("--persona", choices=list(speech.PERSONAS), default=None)
     plan_parser.add_argument("--emotion", default=None)
     plan_parser.add_argument("--json", action="store_true")
     plan_parser.set_defaults(func=cmd_plan)
@@ -606,7 +608,7 @@ def build_parser() -> argparse.ArgumentParser:
     say_parser.add_argument("--voice", default="", help="音色 id/名称；留空用默认音色")
     say_parser.add_argument("-o", "--output", default="", help="写成整段 wav，而不是逐句打印")
     say_parser.add_argument("--speed", type=float, default=None)
-    say_parser.add_argument("--persona", choices=["xiaoxiao", "companion", "lively", "calm", "cool"], default=None)
+    say_parser.add_argument("--persona", choices=list(speech.PERSONAS), default=None)
     say_parser.add_argument("--emotion", default=None)
     say_parser.add_argument("--pitch", type=float, default=None, help="变调半音，例如 +1 更萌")
     say_parser.add_argument("--no-fx", dest="fx", action="store_false", default=None, help="关闭 pedalboard 后处理")
@@ -699,8 +701,8 @@ def build_parser() -> argparse.ArgumentParser:
     update.add_argument("--volume", type=float, default=None)
     update.add_argument("--pause-scale", dest="pause_scale", type=float, default=None)
     update.add_argument("--humanize", action=argparse.BooleanOptionalAction, default=None, help="是否做人声润色")
-    update.add_argument("--persona", choices=["xiaoxiao", "companion", "lively", "calm", "cool"], default=None, help="角色语气预设")
-    update.add_argument("--emotion", default=None, help="情绪标签：neutral/joy/sad/soft/excited/shy")
+    update.add_argument("--persona", choices=list(speech.PERSONAS), default=None, help="角色语气预设")
+    update.add_argument("--emotion", default=None, help="情绪标签：neutral/joy/sad/soft/excited/shy/surprise/fear/proud/sleepy/tsundere…")
     update.add_argument("--character", default=None)
     update.add_argument("--alias", action="append", default=None)
     update.add_argument("--license", default=None)

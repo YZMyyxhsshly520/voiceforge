@@ -10,9 +10,12 @@
   标记只影响后面的文本，直到下一个情绪标记。
 
 标记分两类：
-1. 情绪标记：`[joy]` `[sad]` `[soft]` `[excited]` `[shy]` `[angry]` `[neutral]`
+1. 情绪标记：`[joy]` `[sad]` `[soft]` `[excited]` `[shy]` `[angry]` `[surprise]`
+   `[fear]` `[disgust]` `[proud]` `[confused]` `[sleepy]` `[tsundere]`
+   `[love]` `[panic]` `[cold]` `[neutral]`，也接受中文（`[开心]`、`[傲娇]`…）。
 2. 副语言标记：`[laugh]` `[sigh]` `[breath]` `[cough]` `[tsk]` `[hum]`
-   `[cry]` `[yawn]` `[surprise]` `[chuckle]` `[giggle]`
+   `[cry]` `[yawn]` `[gasp]` `[sniff]` `[scream]` `[hmph]`
+   `[chuckle]` `[giggle]`
 
 副语言标记会变成一小段可发音的感叹词（例如 `[laugh]` → “哈哈”），
 这样 Edge / GPT-SoVITS / RVC 都能真的把它念出来，而不是被静默丢弃。
@@ -31,6 +34,16 @@ EMOTION_STYLES: dict[str, dict] = {
     "excited": {"label": "兴奋", "speed": 1.06, "gain": 1.05, "pause": 0.90, "pitch": 0.80},
     "shy": {"label": "害羞", "speed": 0.95, "gain": 0.98, "pause": 1.08, "pitch": 0.25},
     "angry": {"label": "生气", "speed": 1.02, "gain": 1.06, "pause": 1.00, "pitch": 0.15},
+    "surprise": {"label": "惊讶", "speed": 1.05, "gain": 1.04, "pause": 0.88, "pitch": 0.85},
+    "fear": {"label": "害怕", "speed": 1.04, "gain": 0.95, "pause": 0.95, "pitch": 0.55},
+    "disgust": {"label": "嫌弃", "speed": 0.98, "gain": 1.01, "pause": 1.02, "pitch": -0.25},
+    "proud": {"label": "得意", "speed": 1.02, "gain": 1.03, "pause": 0.96, "pitch": 0.55},
+    "confused": {"label": "疑惑", "speed": 0.96, "gain": 1.00, "pause": 1.10, "pitch": 0.30},
+    "sleepy": {"label": "困倦", "speed": 0.88, "gain": 0.93, "pause": 1.30, "pitch": -0.55},
+    "tsundere": {"label": "傲娇", "speed": 1.03, "gain": 1.03, "pause": 0.94, "pitch": 0.35},
+    "love": {"label": "心动", "speed": 0.97, "gain": 1.00, "pause": 1.08, "pitch": 0.40},
+    "panic": {"label": "慌张", "speed": 1.08, "gain": 1.05, "pause": 0.85, "pitch": 0.70},
+    "cold": {"label": "冷淡", "speed": 0.99, "gain": 0.98, "pause": 1.06, "pitch": -0.15},
     "neutral": {"label": "平静", "speed": 1.0, "gain": 1.0, "pause": 1.0, "pitch": 0.0},
 }
 
@@ -42,6 +55,16 @@ TAG_ALIASES: dict[str, str] = {
     "excited": "excited", "wow": "excited", "兴奋": "excited", "激动": "excited",
     "shy": "shy", "害羞": "shy",
     "angry": "angry", "mad": "angry", "生气": "angry",
+    "surprise": "surprise", "surprised": "surprise", "shock": "surprise", "惊讶": "surprise", "吃惊": "surprise", "震惊": "surprise",
+    "fear": "fear", "afraid": "fear", "scared": "fear", "害怕": "fear", "恐惧": "fear", "担心": "fear",
+    "disgust": "disgust", "dislike": "disgust", "嫌弃": "disgust", "厌恶": "disgust",
+    "proud": "proud", "smug": "proud", "得意": "proud", "骄傲": "proud",
+    "confused": "confused", "confuse": "confused", "puzzled": "confused", "疑惑": "confused", "困惑": "confused", "不解": "confused",
+    "sleepy": "sleepy", "tired": "sleepy", "困": "sleepy", "困倦": "sleepy", "疲惫": "sleepy",
+    "tsundere": "tsundere", "傲娇": "tsundere",
+    "love": "love", "affection": "love", "心动": "love", "喜欢": "love",
+    "panic": "panic", "慌张": "panic", "慌乱": "panic", "紧张": "panic",
+    "cold": "cold", "冷淡": "cold", "冷漠": "cold",
     "neutral": "neutral", "calm": "neutral", "平静": "neutral",
     # 副语言
     "laugh": "laugh", "laughter": "laugh", "哈哈": "laugh",
@@ -54,7 +77,10 @@ TAG_ALIASES: dict[str, str] = {
     "hum": "hum", "嗯": "hum",
     "cry": "cry", "sob": "cry", "哭": "cry",
     "yawn": "yawn", "哈欠": "yawn",
-    "surprise": "surprise", "诶": "surprise",
+    "gasp": "gasp", "倒吸气": "gasp", "吸氣": "gasp",
+    "sniff": "sniff", "抽鼻子": "sniff", "吸鼻子": "sniff",
+    "scream": "scream", "尖叫": "scream",
+    "hmph": "hmph", "哼": "hmph",
 }
 
 # 副语言标记 →（实际念出来的词，带动情绪）。空字符串表示只留一个停顿。
@@ -68,8 +94,11 @@ NONVERBAL: dict[str, tuple[str, str]] = {
     "tsk": ("啧", "neutral"),
     "hum": ("嗯", "neutral"),
     "cry": ("呜呜", "sad"),
-    "yawn": ("哈啊…", "soft"),
-    "surprise": ("诶？", "excited"),
+    "yawn": ("哈啊…", "sleepy"),
+    "gasp": ("啊…", "surprise"),
+    "sniff": ("唔…", "sad"),
+    "scream": ("啊——", "fear"),
+    "hmph": ("哼", "angry"),
 }
 
 _TAG_RE = re.compile(r"[\[<]([A-Za-z_\u4e00-\u9fff]{1,12})[\]>]")

@@ -24,6 +24,9 @@ class VoiceFxTest(unittest.TestCase):
         self.assertIn("cute", ids)
         self.assertIn("robot", ids)
         self.assertIn("radio", ids)
+        self.assertIn("child", ids)
+        self.assertIn("ethereal", ids)
+        self.assertIn("elder", ids)
 
     def test_off_returns_none(self) -> None:
         changed, _note = voicefx.apply(audio.tone_wav_bytes(0.5), "off")

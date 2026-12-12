@@ -138,6 +138,13 @@ class InstallerTest(unittest.TestCase):
         pack = installer.adapter_pack(self.cfg, "coopanion")
         self.assertEqual(pack["B_convert_bridge"]["url"], "http://127.0.0.1:8799/convert")
 
+    def test_adapter_pack_trae(self) -> None:
+        pack = installer.adapter_pack(self.cfg, "trae")
+        self.assertEqual(pack["id"], "trae")
+        self.assertEqual([mode["id"] for mode in pack["modes"]], ["custom_tts", "skill_tool", "voice_input"])
+        self.assertEqual(pack["config"]["base_url"], "http://127.0.0.1:8799/v1")
+        self.assertEqual(pack["_调试页"], "http://127.0.0.1:8799/ui")
+
     def test_write_adapter_pack(self) -> None:
         path = installer.write_adapter_pack(self.cfg, "airi", voice="小助手")
         self.assertTrue(path.exists())

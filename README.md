@@ -10,21 +10,26 @@
 
 - OpenAI 兼容接口：`POST /v1/audio/speech`，可直接接入 VPet、AIRI、my-neuro 等桌宠/语音前端。
 - 多后端链路：`GPT-SoVITS → RVC → Edge TTS → mock`，任意后端不可用时自动降级。
-- 情绪控制：`[joy] [sad] [soft] [excited] [shy] [angry] [neutral]` 可在文本中随时切换。
-- 副语言标记：`[laugh] [sigh] [breath] [cough] [tsk] [hum] [cry] [yawn] [surprise]`。
+- 情绪控制：17 种情绪可内嵌切换：`[joy] [sad] [soft] [excited] [shy] [angry] [surprise] [fear] [disgust] [proud] [confused] [sleepy] [tsundere] [love] [panic] [cold] [neutral]`，支持中文标记（`[开心]`、`[傲娇]`、`[困倦]`…）。
+- 情绪参数：每种情绪自带语速、音量、停顿、音高倍率，`emotion_strength` 控制偏离平静的程度；`GET /v1/emotions` 可直接读取。
+- 角色语气：`xiaoxiao / companion / lively / calm / cool / cute / energetic / gentle / tsundere / narrator / sleepy` 共 11 种预设。
+- 副语言标记：`[laugh] [sigh] [breath] [cough] [tsk] [hum] [cry] [yawn] [gasp] [sniff] [scream] [hmph]`。
 - 情绪强度：`emotion_strength` 控制语速、音高、停顿偏离平静的程度。
 - 聊天感：`oral` 控制「嗯、那个、诶」和笑声等口语填充。
 - 低延迟流式：按句合成、首句快速起播；NDJSON 事件带 `words[{text,start,end}]`，可直接做字幕/口型同步。
-- 变声器：`off / crisp / cute / deep / chipmunk / robot / radio / alien / whisper`。
+- 变声器：`off / crisp / cute / deep / chipmunk / robot / radio / alien / whisper / child / ethereal / elder`。
 - 自言自语/吐槽：`/v1/pet/murmur` 提供 12 类事件的内置台词。
 - 音色档案：支持 GPT-SoVITS/RVC 模型、参考音频、Edge 内置音色和社区音色包。
+- 可视化调试台：打开 `/ui` 即可试听调参、上传参考音频克隆音色、做 RVC 音色转换和本地语音识别。
+- AI 宠物接入：`/v1/pet/manifest` 和 `/v1/pet/adapters` 给出 Trae 宠物、VPet、通用桌宠的一页式接入清单。
 - 纯本地运行：除 Edge TTS 外不依赖云服务；Edge 只作为离线引擎不可用时的拟人兜底。
 
 ## 架构
 
 ```mermaid
 flowchart LR
-    C[VPet / AIRI / my-neuro] -->|OpenAI TTS| S[HTTP API<br/>voiceforge/server.py]
+    C[Trae 宠物 / VPet / AIRI / my-neuro] -->|OpenAI TTS / HTTP| S[HTTP API<br/>voiceforge/server.py]
+    U[声音调试台<br/>/ui] -->|同源 API| S
     S --> P[文本处理<br/>emotion.py + speech.py]
     P --> E[SynthEngine<br/>backends/engine.py]
     E --> G[GPT-SoVITS]
@@ -76,12 +81,14 @@ python -m voiceforge serve
 voiceforge serve
 ```
 
-默认监听 `http://127.0.0.1:8765`，OpenAI 兼容前缀是 `/v1`。
+默认监听 `http://127.0.0.1:8765`，OpenAI 兼容前缀是 `/v1`，声音调试台是 `http://127.0.0.1:8765/ui`。
 
 ```powershell
 voiceforge doctor     # 检查后端端口、ffmpeg、Edge 可用性
 voiceforge voices     # 查看音色档案
 ```
+
+浏览器直接打开 `http://127.0.0.1:8765` 会自动跳到调试台；脚本和桌宠访问 `/` 仍然拿到 JSON 帮助。
 
 ### 4. 运行测试
 
@@ -165,7 +172,11 @@ curl.exe -X POST http://127.0.0.1:8765/v1/audio/speech `
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | GET | `/health` | 服务、后端、引擎状态 |
+| GET | `/ui` | 可视化声音调试台 |
+| GET | `/v1/pet/manifest` | AI 宠物接入清单（TTS/STT/克隆/转换地址） |
+| GET | `/v1/pet/adapters` | 接入方式：trae / openai / vpet / generic / coopanion |
 | GET | `/v1/personas` | 角色语气预设 |
+| GET | `/v1/emotions` | 情绪参数（语速/音量/停顿/音高） |
 | GET | `/v1/edge-voices` | Edge 中文音色列表 |
 | GET | `/v1/voice-changers` | 变声器预设列表 |
 | POST | `/v1/audio/plan` | 只返回分句/停顿/语速/情绪计划 |
@@ -221,6 +232,58 @@ curl.exe -X POST http://127.0.0.1:8765/v1/text-to-speech/alloy `
 
 `ref_audio_path` 会尝试匹配已有的音色档案；匹配不到时使用默认音色，不会让请求失败。所有接口都带 CORS 头，浏览器里的桌宠前端可以直接调用。
 
+## 声音调试台
+
+启动服务后打开 `http://127.0.0.1:8765/ui`，页面和服务同源，不需要另起前端或配 CORS。四个标签页对应四项调试：
+
+| 标签页 | 能做什么 | 调用接口 |
+|---|---|---|
+| 合成调试 | 改文本、音色、语气、情绪、语速、音高、音量、变声器并即时试听，显示实际后端与词级时间戳数量 | `POST /v1/audio/speech` |
+| 音色克隆 | 上传 3–10 秒参考音频建音色档案（可同时上传 RVC 的 `.pth`/`.index`），或按角色名检索后建档 | `POST /v1/voices/import/upload`、`GET /v1/voices/search`、`POST /v1/voices/clone` |
+| 音色转换 | 上传源音频，选目标音色和 pitch/索引占比/清辅音保护，直接播放结果 | `POST /convert` |
+| 语音识别 | 上传音频转文字，一键把识别结果送回合成的文本框 | `POST /v1/audio/transcriptions` |
+
+如果服务端设了 `server.token`，在页面顶部的「访问 token」里填一次即可（保存在浏览器本地）。识别和 RVC 转换需要对应引擎在线：
+
+```powershell
+voiceforge asr enable --yes          # 拉起本地 SenseVoice（9883）
+voiceforge services start --name rvc # 拉起 RVC（9881）
+```
+
+## 接入 AI 宠物（含 Trae）
+
+访问 `GET /v1/pet/manifest` 可以拿到机器可读的一页式清单，访问 `GET /v1/pet/adapters` 能看到按可用性排序的接入方式。
+
+### Trae 宠物
+
+Trae 的桌面宠物（悬浮球 / TRAE Pets）目前没有公开的「自定义 TTS 输出接口」。按你能改到的位置，从高到低有三种接法：
+
+| 方式 | 适用 | 填什么 |
+|---|---|---|
+| 自定义 TTS 地址 | 宠物或插件设置里能填 TTS/STT 地址 | BaseUrl `http://127.0.0.1:8765/v1`，ApiKey `voiceforge`，Voice 留空用默认音色 |
+| TRAE Work + Skill / Hooks | 宠物由 Skill、Hooks 或本地工具驱动 | 在 Skill 里请求 `POST http://127.0.0.1:8765/v1/audio/speech`，把返回音频交给播放器 |
+| 语音输入 | 想让宠物「听见」 | STT 地址 `http://127.0.0.1:8765/v1/audio/transcriptions`（需先启用 ASR） |
+
+Skill / Hooks 里最小的一步调用：
+
+```powershell
+Invoke-RestMethod -Method Post http://127.0.0.1:8765/v1/audio/speech `
+  -ContentType application/json `
+  -Body '{"input":"[joy]主人回来啦！[laugh]今天想先做哪件事？","voice":"桌宠助理-晓晓"}' `
+  -OutFile reply.wav
+```
+
+想让宠物边说话边做口型，改用 `stream=true&stream_format=ndjson`，按每个事件的 `words[{text,start,end}]` 驱动动画。页面里的「接入 AI 宠物」标签会把这些配置、curl 示例和接口地址直接列出来，可一键复制。
+
+### 其他宠物
+
+| 宠物 | 建议接法 |
+|---|---|
+| VPet | `voiceforge install --plugin vpet --apply`，或手动填 OpenAI 四项 |
+| AIRI / my-neuro / SillyTavern | BaseUrl `http://127.0.0.1:8765/v1` |
+| 只支持 `GET /tts?text=` 的轻量桌宠 | `http://127.0.0.1:8765/tts?text=你好&format=wav` |
+| Coopanion | OpenAI TTS，或 cortico 的 `POST /convert` |
+
 ## 情绪与变声器
 
 ### 情绪标记
@@ -229,7 +292,51 @@ curl.exe -X POST http://127.0.0.1:8765/v1/text-to-speech/alloy `
 [joy]今天真开心！[laugh]不过…[sad]想到要分别，还是有点舍不得。
 ```
 
-标记只影响其后的文本，直到下一个情绪标记。`[laugh]` 会念出「哈哈」，`[breath]` 会变成停顿。
+标记只影响其后的文本，直到下一个情绪标记。`[laugh]` 会念出「哈哈」，`[breath]` 会变成停顿；`[gasp]`、`[sniff]`、`[scream]`、`[hmph]` 会念出对应的感叹词。中文标记同样可用，例如 `[开心]`、`[傲娇]`、`[困倦]`、`[心动]`。
+
+每种情绪都带一组可调参数，`emotion_strength ∈ [0, 1.5]` 控制这些偏离平静的程度（0 接近平铺，1 为完整情绪）：
+
+| 情绪 | 标签 | 语速 | 音量 | 停顿 | 音高（半音） |
+|---|---|---|---|---|---|
+| joy | 开心 | 1.03 | 1.03 | 0.95 | +0.45 |
+| sad | 低落 | 0.92 | 0.97 | 1.15 | -0.60 |
+| soft | 轻声 | 0.94 | 0.96 | 1.12 | -0.30 |
+| excited | 兴奋 | 1.06 | 1.05 | 0.90 | +0.80 |
+| shy | 害羞 | 0.95 | 0.98 | 1.08 | +0.25 |
+| angry | 生气 | 1.02 | 1.06 | 1.00 | +0.15 |
+| surprise | 惊讶 | 1.05 | 1.04 | 0.88 | +0.85 |
+| fear | 害怕 | 1.04 | 0.95 | 0.95 | +0.55 |
+| disgust | 嫌弃 | 0.98 | 1.01 | 1.02 | -0.25 |
+| proud | 得意 | 1.02 | 1.03 | 0.96 | +0.55 |
+| confused | 疑惑 | 0.96 | 1.00 | 1.10 | +0.30 |
+| sleepy | 困倦 | 0.88 | 0.93 | 1.30 | -0.55 |
+| tsundere | 傲娇 | 1.03 | 1.03 | 0.94 | +0.35 |
+| love | 心动 | 0.97 | 1.00 | 1.08 | +0.40 |
+| panic | 慌张 | 1.08 | 1.05 | 0.85 | +0.70 |
+| cold | 冷淡 | 0.99 | 0.98 | 1.06 | -0.15 |
+| neutral | 平静 | 1.00 | 1.00 | 1.00 | 0.00 |
+
+`GET /v1/emotions` 返回同一份参数，调试页选中情绪后会直接显示；请求里的 `emotion` 可以指定整段基准情绪，文本里的标记仍然优先。
+
+### 语气预设
+
+| 预设 | 听感 |
+|---|---|
+| `xiaoxiao` | 自然灵动（Edge 晓晓默认） |
+| `companion` | 温柔陪伴 |
+| `lively` | 活泼元气 |
+| `calm` | 平静治愈 |
+| `cool` | 清冷克制 |
+| `cute` | 软萌可爱 |
+| `energetic` | 元气满满 |
+| `gentle` | 温柔治愈 |
+| `tsundere` | 傲娇别扭 |
+| `narrator` | 叙事旁白 |
+| `sleepy` | 睡前低语 |
+
+```powershell
+voiceforge say "晚安，做个好梦。" --persona sleepy --emotion soft
+```
 
 ### 变声器
 
@@ -244,6 +351,9 @@ curl.exe -X POST http://127.0.0.1:8765/v1/text-to-speech/alloy `
 | `radio` | 电台/对讲机 |
 | `alien` | 外星人 |
 | `whisper` | 耳语 |
+| `child` | 童声，升调但保留齿音控制 |
+| `ethereal` | 空灵，轻合唱 + 较多混响 |
+| `elder` | 长者，略降调、补胸腔厚度 |
 
 ```powershell
 voiceforge changer crisp
@@ -321,6 +431,11 @@ voiceforge/
     edge.py          Edge TTS + WordBoundary
     mock.py          无声提示音兜底
   emotion.py         情绪标记、情绪样式、情绪强度
+  pets.py            AI 宠物接入清单（Trae / VPet / 通用桌宠）
+  web/               声音调试台静态页面（/ui，无构建、无外部依赖）
+    index.html
+    app.js           试听、克隆、转换、识别、接入指引
+    style.css
   compat.py          GPT-SoVITS / Azure / ElevenLabs / 表单字段归一
   speech.py          文本清理、分句、韵律计划、口语填充、时间线估算
   voicefx.py         变声器预设

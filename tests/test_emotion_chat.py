@@ -50,6 +50,30 @@ class MarkupTest(unittest.TestCase):
         self.assertNotIn("**", prepared)
         self.assertTrue(any("laugh" in item.tags for item in segments))
 
+    def test_new_emotions_and_chinese_aliases(self) -> None:
+        segments = emotion.parse_markup("[惊讶]真的吗？[傲娇]才不是呢。[困倦]好想睡。")
+        self.assertEqual(segments[0].emotion, "surprise")
+        self.assertEqual(segments[1].emotion, "tsundere")
+        self.assertEqual(segments[2].emotion, "sleepy")
+
+    def test_new_paralinguistic_tags(self) -> None:
+        segments = emotion.parse_markup("[gasp]吓我一跳。[hmph]不理你了。[sniff]好吧。")
+        words = [item.text for item in segments]
+        self.assertIn("啊…", words)
+        self.assertIn("哼", words)
+        self.assertIn("唔…", words)
+        self.assertEqual(segments[0].emotion, "surprise")
+
+    def test_emotion_styles_and_personas_are_complete(self) -> None:
+        for key, style in emotion.EMOTION_STYLES.items():
+            for field in ("label", "speed", "gain", "pause", "pitch"):
+                self.assertIn(field, style, f"{key} 缺少 {field}")
+        for key in ("cute", "energetic", "gentle", "tsundere", "narrator", "sleepy"):
+            self.assertIn(key, speech.PERSONAS)
+        tuned = speech.with_persona(SpeechConfig(), "cute")
+        self.assertEqual(tuned.persona, "cute")
+        self.assertGreater(tuned.speed, 1.0)
+
 
 class ChattyTest(unittest.TestCase):
     def test_oral_fillers_are_deterministic(self) -> None:

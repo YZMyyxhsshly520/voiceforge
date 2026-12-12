@@ -185,6 +185,10 @@ class StreamHttpTest(unittest.TestCase):
         conn.close()
         self.assertEqual(response.status, 200)
         self.assertTrue(any(item["id"].startswith("zh-CN") for item in payload["data"]))
+        ids = {item["id"] for item in payload["data"]}
+        self.assertGreaterEqual(len(ids), 14)
+        self.assertIn("zh-HK-HiuMaanNeural", ids)
+        self.assertIn("zh-TW-HsiaoYuNeural", ids)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,27 @@
+{
+  "_说明": "Trae 宠物（桌面悬浮球 / TRAE Pets）接入 voiceforge。Trae 官方宠物暂未开放自定义 TTS 输出接口，请按你能改到的位置，从三种方式里选一种。",
+  "_方式1_自定义TTS": "如果宠物或插件设置里能填 TTS/STT 地址，直接使用下面的 OpenAI 兼容配置。",
+  "openai": {
+    "base_url": "http://127.0.0.1:8765/v1",
+    "api_key": "voiceforge",
+    "model": "voiceforge",
+    "voice": "桌宠助理-晓晓",
+    "response_format": "wav"
+  },
+  "_方式2_Skill或Hooks": "宠物由 TRAE Work + Skill / Hooks 驱动时，在本地发一次 HTTP 请求，把返回音频交给播放器。",
+  "skill_tool": {
+    "tts": "POST http://127.0.0.1:8765/v1/audio/speech",
+    "stt": "POST http://127.0.0.1:8765/v1/audio/transcriptions",
+    "health": "GET http://127.0.0.1:8765/health",
+    "example": "Invoke-RestMethod -Method Post http://127.0.0.1:8765/v1/audio/speech -ContentType application/json -Body '{\"input\":\"[joy]主人回来啦！[laugh]今天想先做哪件事？\",\"voice\":\"桌宠助理-晓晓\"}' -OutFile reply.wav"
+  },
+  "_方式3_语音输入": "让宠物听见你说话：把 STT 地址填到语音输入，或直接在 Skill 里上传音频。",
+  "voice_input": {
+    "stt_url": "http://127.0.0.1:8765/v1/audio/transcriptions",
+    "language": "zh",
+    "requires": "py -3.14 -m voiceforge asr enable --yes"
+  },
+  "_流式口型": "需要边说话边做口型时改用 stream=true&stream_format=ndjson，按每个事件的 words[{text,start,end}] 驱动动画。",
+  "_调试页": "http://127.0.0.1:8765/ui 可以试听调参、克隆音色、RVC 转换和语音识别。",
+  "_清单": "GET http://127.0.0.1:8765/v1/pet/manifest 返回机器可读的一页式接入清单。"
+}

@@ -80,7 +80,10 @@ class HttpTest(unittest.TestCase):
     def test_personas_and_plan(self) -> None:
         status, _headers, data = self.request("GET", "/v1/personas")
         self.assertEqual(status, 200)
-        self.assertIn("companion", [item["key"] for item in json.loads(data)["data"]])
+        keys = [item["key"] for item in json.loads(data)["data"]]
+        self.assertIn("companion", keys)
+        for key in ("cute", "energetic", "gentle", "tsundere", "narrator", "sleepy"):
+            self.assertIn(key, keys)
 
         status, _headers, data = self.request(
             "POST",
@@ -105,6 +108,18 @@ class HttpTest(unittest.TestCase):
         self.assertEqual(headers["content-type"], "audio/wav")
         self.assertTrue(data.startswith(b"RIFF"))
         self.assertEqual(headers["x-voiceforge-backend"], "mock")
+
+    def test_emotions_listing(self) -> None:
+        status, _headers, data = self.request("GET", "/v1/emotions")
+        self.assertEqual(status, 200)
+        payload = json.loads(data)
+        styles = {item["id"]: item for item in payload["data"]}
+        self.assertEqual(payload["default"], "neutral")
+        for key in ("joy", "surprise", "fear", "proud", "sleepy", "tsundere", "panic", "cold"):
+            self.assertIn(key, styles)
+        for item in styles.values():
+            for field in ("label", "speed", "gain", "pause", "pitch"):
+                self.assertIn(field, item)
 
     def test_compat_tts_get(self) -> None:
         text = urllib.parse.quote("你好呀")
@@ -237,6 +252,58 @@ class HttpTest(unittest.TestCase):
             "POST", "/v1/audio/speech", raw=b"{oops", headers={"Content-Type": "application/json"}
         )
         self.assertEqual(status, 400)
+
+    def test_ui_page_and_assets(self) -> None:
+        status, headers, data = self.request("GET", "/ui")
+        self.assertEqual(status, 200)
+        self.assertIn("text/html", headers["content-type"])
+        self.assertIn("Voiceforge".encode("utf-8"), data)
+
+        for name in ("style.css", "app.js", "favicon.svg"):
+            status, headers, data = self.request("GET", f"/ui/{name}")
+            self.assertEqual(status, 200, name)
+            self.assertTrue(data, name)
+        status, headers, _data = self.request("GET", "/ui/app.js")
+        self.assertIn("javascript", headers["content-type"])
+
+        # 浏览器直接打开根路径时跳到调试页面，脚本/客户端仍拿到 JSON 帮助
+        status, headers, _data = self.request("GET", "/", headers={"Accept": "text/html"})
+        self.assertEqual(status, 302)
+        self.assertEqual(headers["location"], "/ui")
+        status, _headers, data = self.request("GET", "/")
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(data)["service"], "voiceforge")
+
+    def test_pet_manifest(self) -> None:
+        status, _headers, data = self.request("GET", "/v1/pet/manifest")
+        self.assertEqual(status, 200)
+        payload = json.loads(data)
+        self.assertEqual(payload["service"], "voiceforge")
+        self.assertTrue(payload["openai"]["base_url"].endswith("/v1"))
+        self.assertIn(f":{self.port}/v1", payload["openai"]["base_url"])
+        for key in ("tts", "stt", "voice_clone", "voice_convert", "voices"):
+            self.assertIn(key, payload["capabilities"])
+        self.assertTrue(payload["ui"].endswith("/ui"))
+
+    def test_pet_adapters(self) -> None:
+        status, _headers, data = self.request("GET", "/v1/pet/adapters")
+        self.assertEqual(status, 200)
+        payload = json.loads(data)
+        ids = [item["id"] for item in payload["data"]]
+        self.assertIn("trae", ids)
+        self.assertIn("openai", ids)
+        trae = next(item for item in payload["data"] if item["id"] == "trae")
+        self.assertEqual([mode["id"] for mode in trae["modes"]], ["custom_tts", "skill_tool", "voice_input"])
+        self.assertTrue(trae["endpoints"]["tts"]["url"].endswith("/v1/audio/speech"))
+
+        status, _headers, data = self.request("GET", "/v1/pet/adapters/trae")
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(data)["data"]["id"], "trae")
+
+        status, _headers, data = self.request("GET", "/v1/pet/adapters/unknown")
+        self.assertEqual(status, 404)
+        self.assertIn("找不到接入方式", json.loads(data)["error"]["message"])
+
 
 
 class AuthTest(unittest.TestCase):

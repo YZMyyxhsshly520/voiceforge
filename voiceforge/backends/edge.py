@@ -31,13 +31,22 @@ except Exception:  # noqa: BLE001 没装就当作不可用
     _HAS_EDGE = False
 
 # 常用的中文音色，方便 CLI/接口展示；实际用哪个由配置决定。
+# 列表对齐 edge-tts 当前实际返回的中文音色（普通话 / 东北 / 陕西 / 粤语 / 台湾）。
 EDGE_VOICES = [
     {"id": "zh-CN-XiaoxiaoNeural", "label": "晓晓 · 温柔女声"},
     {"id": "zh-CN-XiaoyiNeural", "label": "晓伊 · 活泼女声"},
     {"id": "zh-CN-YunxiNeural", "label": "云希 · 清朗男声"},
     {"id": "zh-CN-YunjianNeural", "label": "云健 · 沉稳男声"},
+    {"id": "zh-CN-YunxiaNeural", "label": "云夏 · 少年音"},
+    {"id": "zh-CN-YunyangNeural", "label": "云扬 · 专业男声"},
     {"id": "zh-CN-liaoning-XiaobeiNeural", "label": "晓北 · 东北女声"},
+    {"id": "zh-CN-shaanxi-XiaoniNeural", "label": "晓妮 · 陕西女声"},
+    {"id": "zh-HK-HiuGaaiNeural", "label": "曉佳 · 粤语女声"},
+    {"id": "zh-HK-HiuMaanNeural", "label": "曉曼 · 粤语女声"},
+    {"id": "zh-HK-WanLungNeural", "label": "雲龍 · 粤语男声"},
     {"id": "zh-TW-HsiaoChenNeural", "label": "曉臻 · 台湾女声"},
+    {"id": "zh-TW-HsiaoYuNeural", "label": "曉雨 · 台湾女声"},
+    {"id": "zh-TW-YunJheNeural", "label": "雲哲 · 台湾男声"},
 ]
 
 # 情绪 → 音高偏移（Hz）。幅度刻意小，只做语气，不改变角色音色。
@@ -47,6 +56,17 @@ _EMOTION_PITCH = {
     "sad": -3,
     "soft": -2,
     "shy": 1,
+    "angry": 1,
+    "surprise": 3,
+    "fear": 2,
+    "disgust": -1,
+    "proud": 2,
+    "confused": 1,
+    "sleepy": -3,
+    "tsundere": 1,
+    "love": 1,
+    "panic": 3,
+    "cold": -1,
     "neutral": 0,
 }
 

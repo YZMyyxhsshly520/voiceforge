@@ -30,3 +30,6 @@ voiceforge = "voiceforge.cli:main"
 
 [tool.setuptools.packages.find]
 include = ["voiceforge*"]
+
+[tool.setuptools.package-data]
+voiceforge = ["web/*"]

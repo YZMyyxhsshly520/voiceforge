@@ -22,13 +22,14 @@ from . import asr
 from .config import AppConfig
 from .services import PROJECT_ROOT, tcp_ok, wait_port
 
-PLUGINS = ("vpet", "airi", "my-neuro", "coopanion")
+PLUGINS = ("vpet", "airi", "my-neuro", "coopanion", "trae")
 
 PLUGIN_TITLES = {
     "vpet": "VPet（创意工坊插件 VPetTTS / VPet.Plugin.CustomTTS）",
     "airi": "AIRI（OpenAI 兼容 TTS）",
     "my-neuro": "my-neuro（云端配置 → 云端 TTS）",
     "coopanion": "Coopanion（OpenAI TTS 或 cortico /convert 兼容）",
+    "trae": "Trae 宠物（桌面悬浮球 / TRAE Pets）",
 }
 
 
@@ -79,7 +80,7 @@ def adapter_pack(cfg: AppConfig, plugin: str, voice: str = "") -> dict:
             },
             "_设置文件": str(vpet_settings_path()),
             "_人声": "默认 Edge 晓晓 + xiaoxiao 语气：语速 +3%、音高 0Hz、停顿略收紧、0.6% 轻混响。",
-            "_变声器": "默认 crisp（清晰清脆）；voiceforge changer <preset> 可即时切换。",
+            "_变声器": "默认 crisp（清晰清脆）；voiceforge changer <preset> 可即时切换，可选 off/crisp/cute/deep/chipmunk/robot/radio/alien/whisper/child/ethereal/elder。",
             "_文本过滤": "SquareBracket/AngleBracket 关闭，才能让 [joy]/[laugh] 等标记传到 voiceforge；EnableCache 关闭，变声器切换才会立即生效。",
         }
     if plugin == "coopanion":
@@ -94,6 +95,11 @@ def adapter_pack(cfg: AppConfig, plugin: str, voice: str = "") -> dict:
                 "fields": ["voice", "pitch", "indexRate", "protect", "separator", "format"],
             },
         }
+    if plugin == "trae":
+        from .pets import adapters
+
+        item = next(adapter for adapter in adapters(cfg, base_url(cfg), voice) if adapter["id"] == "trae")
+        return {**item, "_生成时间": common["_生成时间"], "_调试页": base_url(cfg) + "/ui"}
     return dict(common)
 
 

@@ -15,7 +15,8 @@ import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import audio, clone, compat, importer, murmur, packs, speech, voicefx
+from . import audio, clone, compat, importer, murmur, packs, pets, speech, voicefx
+from . import asr as asr_mod
 from .backends import SynthEngine
 from .backends.edge import EDGE_VOICES
 from .catalog import CatalogError
@@ -27,6 +28,16 @@ from .services import ServiceManager
 from .store import VoiceError, VoiceStore
 
 MAX_BODY_BYTES = 64 * 1024 * 1024
+WEB_DIR = Path(__file__).resolve().parent / "web"
+STATIC_TYPES = {
+    ".html": "text/html; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+    ".js": "application/javascript; charset=utf-8",
+    ".json": "application/json; charset=utf-8",
+    ".svg": "image/svg+xml",
+    ".ico": "image/x-icon",
+    ".png": "image/png",
+}
 CORS_HEADERS = {
     "Access-Control-Allow-Origin": "*",
     "Access-Control-Allow-Headers": (
@@ -45,10 +56,18 @@ CORS_HEADERS = {
 HELP = {
     "service": "voiceforge",
     "usage": "把 base_url 指向 http://<host>:<port>/v1，即可作为 OpenAI 兼容 TTS 使用",
-    "markup": "文本内嵌 [joy]/[sad]/[soft]/[excited]/[shy]/[angry]/[neutral] 切换情绪；[laugh]/[sigh]/[breath]/[cough]/[hum] 等副语言标记会被念出来或变成停顿",
+    "markup": (
+        "文本内嵌 [joy]/[sad]/[soft]/[excited]/[shy]/[angry]/[surprise]/[fear]/[disgust]/[proud]/"
+        "[confused]/[sleepy]/[tsundere]/[love]/[panic]/[cold]/[neutral] 切换情绪；"
+        "[laugh]/[sigh]/[breath]/[cough]/[hum]/[gasp]/[sniff]/[scream]/[hmph] 等副语言标记会被念出来或变成停顿"
+    ),
     "sync": "stream_format=ndjson 的每句事件带 words[{text,start,end}]，可直接驱动字幕/Live2D 口型",
     "routes": {
+        "GET /": "本帮助（浏览器打开会自动跳到调试页面）",
+        "GET /ui": "可视化声音调试页面：试听、音色克隆、音色转换、语音识别",
         "GET /health": "健康检查与后端/引擎状态",
+        "GET /v1/pet/manifest": "AI 宠物接入清单：TTS/STT/克隆/转换地址与默认参数",
+        "GET /v1/pet/adapters": "AI 宠物接入方式：trae / openai / vpet / generic / coopanion",
         "GET /v1/engines": "GPT-SoVITS / RVC 进程状态",
         "POST /v1/engines/start": "拉起 GPT-SoVITS(5000) 与 RVC(9881)：{names?,wait?}",
         "POST /v1/engines/stop": "结束本项目拉起的引擎进程",
@@ -64,8 +83,9 @@ HELP = {
         "POST /v1/audio/plan": "只返回分句/停顿/语速/情绪计划，不合成音频（给 Live2D 口型同步）",
         "POST /v1/pet/murmur": "桌宠自言自语/吐槽：{event, speak?, voice?}，文本内嵌 [joy]/[laugh] 等标记",
         "GET /v1/pet/murmur": "列出可用的自言自语事件（idle/busy/night/tease…）",
-        "GET /v1/personas": "角色语气预设：xiaoxiao / companion / lively / calm / cool",
-        "GET /v1/voice-changers": "变声器预设：off/crisp/cute/deep/chipmunk/robot/radio/alien/whisper",
+        "GET /v1/personas": "角色语气预设：xiaoxiao / companion / lively / calm / cool / cute / energetic / gentle / tsundere / narrator / sleepy",
+        "GET /v1/emotions": "情绪参数：16 种情绪各自的语速/音量/停顿/音高倍率与中文标签",
+        "GET /v1/voice-changers": "变声器预设：off/crisp/cute/deep/chipmunk/robot/radio/alien/whisper/child/ethereal/elder",
         "GET /v1/edge-voices": "Edge TTS 可选中文音色（本地引擎不可用时的拟人兜底）",
         "GET /v1/voice-packs": "社区音色包来源目录：?q= 会同时检索 GitHub/HuggingFace",
         "GET /v1/voices": "列出音色档案",
@@ -200,6 +220,35 @@ def make_handler(app: App):
             body = json.dumps(payload, ensure_ascii=False, indent=2).encode("utf-8")
             self._send(status, body, "application/json; charset=utf-8")
 
+        def _redirect(self, location: str) -> None:
+            self.send_response(302)
+            self.send_header("Location", location)
+            self.send_header("Content-Length", "0")
+            for key, value in CORS_HEADERS.items():
+                self.send_header(key, value)
+            self.end_headers()
+
+        def _static(self, name: str) -> None:
+            """只允许访问 web/ 下的单层文件，避免路径穿越。"""
+            safe = Path(str(name or "")).name
+            path = WEB_DIR / safe
+            if not safe or not path.is_file():
+                raise VoiceError(f"找不到静态资源：{name}")
+            suffix = path.suffix.lower()
+            self._send(
+                200,
+                path.read_bytes(),
+                STATIC_TYPES.get(suffix, "application/octet-stream"),
+                {"Cache-Control": "no-cache" if suffix == ".html" else "public, max-age=300"},
+            )
+
+        def _base_url(self) -> str:
+            """按请求的 Host 生成地址，手机/局域网访问时复制到的就是能用的地址。"""
+            host = (self.headers.get("Host") or "").strip()
+            if not host or any(ch in host for ch in "/\\\"'<>@ "):
+                host = f"{app.cfg.server.host}:{app.cfg.server.port}"
+            return f"http://{host}"
+
         def _error(self, status: int, message: str, hint: str = "") -> None:
             payload = {"error": {"message": message, "status": status}}
             if hint:
@@ -297,6 +346,13 @@ def make_handler(app: App):
                 self._error(500, f"服务内部错误：{exc}")
 
         def _route(self, method: str, seg: list[str], query: dict) -> None:
+            # 可视化调试页面
+            if seg in (["ui"], ["debug"]):
+                self._static("index.html")
+                return
+            if len(seg) == 2 and seg[0] in ("ui", "debug"):
+                self._static(seg[1])
+                return
             # /health
             if seg == ["health"] and method == "GET":
                 self._json(
@@ -305,12 +361,35 @@ def make_handler(app: App):
                         "voices": len(app.store.list()),
                         "backends": app.engine.status(),
                         "engines": app.services.status(),
+                        "asr": asr_mod.status(app.cfg),
+                        "ui": "/ui",
                         "data_dir": str(app.cfg.voices_dir),
                     }
                 )
                 return
             if not seg:
-                self._json(HELP)
+                if "text/html" in (self.headers.get("Accept") or ""):
+                    self._redirect("/ui")
+                    return
+                self._json({**HELP, "ui": "/ui"})
+                return
+            # ---------- AI 宠物接入 ----------
+            if seg == ["v1", "pet", "manifest"] and method == "GET":
+                profile = app.resolve_voice(None)
+                self._json(
+                    pets.manifest(
+                        app.cfg,
+                        self._base_url(),
+                        profile.id,
+                        [item.id for item in app.store.list()],
+                    )
+                )
+                return
+            if seg == ["v1", "pet", "adapters"] and method == "GET":
+                self._pet_adapters(query)
+                return
+            if len(seg) == 4 and seg[:3] == ["v1", "pet", "adapters"] and method == "GET":
+                self._pet_adapters({"id": [seg[3]]})
                 return
             if seg == ["v1", "engines"] and method == "GET":
                 self._json({"data": app.services.status()})
@@ -349,6 +428,15 @@ def make_handler(app: App):
                 return
             if seg == ["v1", "personas"] and method == "GET":
                 self._json({"data": speech.persona_presets()})
+                return
+            if seg == ["v1", "emotions"] and method == "GET":
+                self._json(
+                    {
+                        "data": [{"id": key, **value} for key, value in speech.EMOTIONS.items()],
+                        "default": "neutral",
+                        "strength": {"min": 0.0, "max": 1.5, "default": 0.65},
+                    }
+                )
                 return
             if seg == ["v1", "edge-voices"] and method == "GET":
                 self._json({"data": EDGE_VOICES, "enabled": app.engine.edge.available()})
@@ -391,6 +479,26 @@ def make_handler(app: App):
                 self._voices(method, seg[2:], query)
                 return
             self._error(404, f"没有这个接口：/{'/'.join(seg)}", "GET / 可以看到全部路由")
+
+        # ---------- AI 宠物接入 ----------
+
+        def _pet_adapters(self, query: dict) -> None:
+            base = self._base_url()
+            items = pets.adapters(app.cfg, base, app.resolve_voice(None).id)
+            wanted = (query.get("id") or [""])[0].strip().lower()
+            if wanted:
+                matched = [item for item in items if item["id"] == wanted]
+                if not matched:
+                    raise VoiceError(f"找不到接入方式：{wanted}")
+                self._json({"data": matched[0], "ui": base + "/ui"})
+                return
+            self._json(
+                {
+                    "data": items,
+                    "ui": base + "/ui",
+                    "manifest": base + "/v1/pet/manifest",
+                }
+            )
 
         # ---------- 语音识别（ASR 代理） ----------
 

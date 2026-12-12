@@ -7,7 +7,8 @@
 - **桌宠优先**：低延迟、短句可播、可选情感和角色音色。
 - **本地优先**：音色克隆和转换在本机完成；Edge TTS 只作为无模型时的拟人兜底。
 - **渐进降级**：任何一个引擎挂掉，请求仍应返回可播放音频或明确错误。
-- **前端无关**：对外只暴露 OpenAI 兼容接口，VPet、AIRI、my-neuro 共用同一套 API。
+- **前端无关**：对外只暴露 OpenAI 兼容接口，Trae 宠物、VPet、AIRI、my-neuro 共用同一套 API。
+- **可视化调试**：服务端同源托管 `web/` 下的静态页面，打开 `/ui` 就能调声音，不需要另起前端工程。
 - **不把模型塞进仓库**：代码与权重分离，`data/` 下的模型、音频、日志默认不入库。
 
 ## 2. 组件图
@@ -15,13 +16,16 @@
 ```mermaid
 flowchart TB
     subgraph Client[桌宠 / 语音前端]
+        Trae[Trae 宠物 / TRAE Pets]
         VPet
         AIRI
         MyNeuro[my-neuro]
+        WebUI[声音调试台 /ui]
     end
 
     subgraph API[HTTP 层]
-        Server[server.py<br/>OpenAI 兼容 / 路由 / 鉴权]
+        Server[server.py<br/>OpenAI 兼容 / 路由 / 鉴权 / 静态页面]
+        Pets[pets.py<br/>宠物接入清单]
     end
 
     subgraph Text[文本与韵律]
@@ -52,6 +56,8 @@ flowchart TB
     end
 
     Client --> Server
+    WebUI --> Server
+    Server --> Pets
     Server --> Emotion
     Emotion --> Speech
     Speech --> Synth
@@ -129,7 +135,9 @@ sequenceDiagram
 
 | 模块 | 职责 | 关键点 |
 |---|---|---|
-| `voiceforge/server.py` | HTTP 路由、OpenAI 兼容、鉴权、响应头、流式输出 | 请求级参数覆盖档案参数 |
+| `voiceforge/server.py` | HTTP 路由、OpenAI 兼容、鉴权、响应头、流式输出、静态页面托管 | 请求级参数覆盖档案参数；`web/` 只允许单层文件 |
+| `voiceforge/pets.py` | Trae / VPet / 通用桌宠的接入清单与接口表 | 地址按请求 Host 生成，局域网可直接复制 |
+| `voiceforge/web/` | 声音调试台（无构建静态页） | 同源调用 `/v1/*`，token 存 localStorage |
 | `voiceforge/compat.py` | 协议兼容、SSML、字段归一 | GPT-SoVITS / Azure / ElevenLabs / 表单 |
 | `voiceforge/backends/engine.py` | 链路选择、分句合成、流式生成、变声/后处理、时间戳 | 唯一知道“如何把文本变成音频”的地方 |
 | `voiceforge/backends/gptsovits.py` | GPT-SoVITS HTTP 后端 | 支持参考音频、语种、采样参数 |
@@ -189,6 +197,44 @@ gptsovits → rvc → edge → mock
 - 请求体：JSON、`application/x-www-form-urlencoded`、`multipart/form-data`、纯文本。
 
 兼容层只做字段转换，最终仍调用 `_speech_payload`，因此情绪、流式、变声器和降级逻辑对全部入口一致生效。
+
+## 5.2 AI 宠物接入层
+
+`pets.py` 不参与合成，只负责把已有能力整理成宠物能照抄的配置：
+
+```text
+GET /v1/pet/manifest   → 一页式清单：openai.base_url、tts/stt/clone/convert、响应头名
+GET /v1/pet/adapters   → 按可用性排序的接入方式
+GET /v1/pet/adapters/{id} → 单个接入方式（trae / openai / vpet / generic / coopanion）
+```
+
+地址统一由 `_base_url()` 根据请求的 `Host` 生成，所以 `127.0.0.1`、内网 IP、反向代理域名复制出来都能直接用。
+
+Trae 宠物没有公开的自定义 TTS 输出接口，适配器按三条路给出配置：
+
+1. `custom_tts`：宠物或插件能填 TTS 地址时，直接用 OpenAI 兼容地址；
+2. `skill_tool`：TRAE Work + Skill / Hooks 在本地请求 `/v1/audio/speech`，把音频交给播放器；
+3. `voice_input`：把 `/v1/audio/transcriptions` 当 STT 地址，让宠物听见。
+
+## 5.3 声音调试台
+
+页面是 `voiceforge/web/` 下的纯静态文件，由 `server.py` 的 `_static()` 同源托管：
+
+| 路由 | 文件 | 说明 |
+|---|---|---|
+| `GET /ui`、`/debug` | `index.html` | 单页四个标签 |
+| `GET /ui/app.js` | `app.js` | fetch 调用 `/v1/*`，token 加在 Authorization |
+| `GET /ui/style.css` | `style.css` | 深色主题，无外部依赖 |
+| `GET /`（Accept: text/html） | — | 302 跳到 `/ui`，脚本访问仍返回 JSON 帮助 |
+
+四个标签分别复用现有接口，没有为页面新增合成逻辑：
+
+- 合成调试 → `POST /v1/audio/speech`，读取 `X-Voiceforge-*` 响应头展示后端/情绪/分句/时间戳；
+- 音色克隆 → `POST /v1/voices/import/upload`（参考音频，可选 `.pth`/`.index`）与 `POST /v1/voices/clone`（角色名检索）；
+- 音色转换 → `POST /convert`（multipart：`file` + `voice` + `pitch` + `indexRate` + `protect`）；
+- 语音识别 → `POST /v1/audio/transcriptions`（multipart：`file` + `language`）。
+
+静态服务只取 `Path(name).name`，不接受子目录和 `..`，避免路径穿越；HTML 不缓存，资源短缓存。
 
 ## 6. 流式协议
 
@@ -252,6 +298,10 @@ PCM 适合直接喂音频设备；需要字幕/口型时用 NDJSON。
 
 情绪强度 `emotion_strength ∈ [0, 1.5]` 会在「平静样式」和「情绪样式」之间线性插值；1.0 为完整情绪，0 为平静。
 
+`EMOTION_STYLES` 目前有 17 种情绪（joy/sad/soft/excited/shy/angry/surprise/fear/disgust/proud/confused/sleepy/tsundere/love/panic/cold/neutral），每种都定义语速、音量、停顿、音高四个参数；`GET /v1/emotions` 直接暴露这份表，页面和第三方客户端不必各维护一份。中文标记通过 `TAG_ALIASES` 归一到同一套 key。
+
+角色语气由 `speech.PERSONAS` 提供 11 种预设（xiaoxiao/companion/lively/calm/cool/cute/energetic/gentle/tsundere/narrator/sleepy），只覆盖 `SpeechConfig` 的韵律与采样字段，不改变后端选择。
+
 ## 9. 音频处理链
 
 ```text
@@ -312,6 +362,10 @@ PCM 适合直接喂音频设备；需要字幕/口型时用 NDJSON。
 
 只要支持 OpenAI TTS，就可以直接把 BaseUrl 指向 `http://127.0.0.1:8765/v1`。如果需要流式/口型同步，使用 `stream=true&stream_format=ndjson`，按 `words` 驱动动画。
 
+### 新增宠物接入方式
+
+在 `voiceforge/pets.py` 的 `adapters()` 里追加一项，给出 `id`、`name`、`targets`、`summary`、`config` 即可；`/v1/pet/adapters`、`/v1/pet/adapters/{id}` 和调试页会自动列出，无需改路由。
+
 ## 12. 测试策略
 
 - `tests/test_speech.py`：分句、停顿、韵律、口语填充、时间线。
@@ -319,7 +373,7 @@ PCM 适合直接喂音频设备；需要字幕/口型时用 NDJSON。
 - `tests/test_stream.py`：流式分句、NDJSON、PCM、快速起播。
 - `tests/test_voicefx.py`：变声器预设和 wav 有效性。
 - `tests/test_services.py`：VPet 设置补丁、服务状态。
-- `tests/test_http.py`：HTTP 路由、OpenAI 兼容、通用 `/tts`、Azure SSML、ElevenLabs 兼容。
+- `tests/test_http.py`：HTTP 路由、OpenAI 兼容、通用 `/tts`、Azure SSML、ElevenLabs 兼容、`/ui` 静态页、宠物接入清单。
 - `tests/test_compat.py`：SSML、语速/音高/音量、格式别名。
 
 CI 使用 `windows-latest` + Python 3.12，安装运行依赖后执行：
