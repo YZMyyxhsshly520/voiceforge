@@ -67,8 +67,10 @@ voiceforge serve --host 0.0.0.0 --port 8765 --token my-secret
 | 声音调试台 | `http://127.0.0.1:8765/ui` | 五个标签页正常显示 |
 | 接口清单 | `http://127.0.0.1:8765/v1/pet/manifest` | 返回 TTS/STT/克隆/转换地址 |
 | 工具矩阵 | `http://127.0.0.1:8765/v1/pet/tools` | 16 个 CC Switch 工具 + 常见桌宠的接入方式 |
+| 插件包清单 | `http://127.0.0.1:8765/v1/pet/packages` | 6 个目标：openai / vpet / my-neuro / coopanion / generic / trae |
+| 语音通道自检 | `py -3 "$env:USERPROFILE\.voiceforge\speak.py" --status` | 装过插件后 `reachable: true`（Trae 宠物） |
 | 命令行自检 | `voiceforge doctor` | 打印引擎、ffmpeg、Edge、检索源状态 |
-| 单元测试 | `python -m unittest discover -s tests -v` | 全部通过（当前 137 项） |
+| 单元测试 | `python -m unittest discover -s tests -v` | 全部通过（当前 164 项） |
 
 最小合成请求：
 

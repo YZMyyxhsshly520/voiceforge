@@ -560,7 +560,7 @@ PCM 适合直接喂音频设备；需要字幕/口型时用 NDJSON。
 - `tests/test_petbridge.py`：Hook 载荷归一、Claude transcript 兜底、台词截断、工具 id。
 - `tests/test_clone_recorder.py`：真实录音（m4a）的参考音频校验、名称留空推导、`/v1/voices/match` 匹配、RVC 权重复用、参考音色转换，以及 ASR 自启并发行为。
 - `tests/test_docs.py`：必需文档存在、Markdown 内部链接、Mermaid/代码围栏完整性。
-- 当前共 136 项测试，全部通过。CI 使用 `windows-latest` + Python 3.12，安装运行依赖后执行：
+- 当前共 164 项测试，全部通过。CI 使用 `windows-latest` + Python 3.12，安装运行依赖后执行：
 
 ```powershell
 python -m unittest discover -s tests -v

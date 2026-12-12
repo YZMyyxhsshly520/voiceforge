@@ -120,13 +120,28 @@ voiceforge serve --no-engines
 | AI 宠物接入清单 | `http://127.0.0.1:8765/v1/pet/manifest` |
 | 健康检查 | `http://127.0.0.1:8765/health` |
 
+### 第一次使用（让桌宠说话）
+
+1. 打开 `http://127.0.0.1:8765/ui`，切到「接入 AI 宠物」，找到你的桌宠卡片；
+2. 点「安装宠物语音插件」：Trae 写入技能目录，VPet 改自己的 `settings.json`，其余目标写到 `~/.voiceforge/adapters/<target>/`；
+3. 按卡片里的提示把 `Base URL` / `API Key` / `Voice` 填进桌宠；不能填地址的（如 Trae 宠物）直接用生成的 `speak.py` 出声；
+4. 验证一次：
+
+```powershell
+py -3 "$env:USERPROFILE\.voiceforge\speak.py" "测试一下语音通道"
+```
+
+返回 `"played": true` 且本机听到声音即接通；换电脑后在插件目录跑一次 `install.py`（或 `speak.py --install`），会自动匹配那台电脑的 TTS 地址。
+
+Trae 宠物的完整步骤（TTS 地址字段、逐项验证、失败对照）见 [docs/TRAE-TTS.md](docs/TRAE-TTS.md)；其他桌宠的粘贴位置见 [docs/PETS.md](docs/PETS.md#7-通用宠物语音插件包)。
+
 ### 运行测试
 
 ```powershell
 python -m unittest discover -s tests -v
 ```
 
-当前 136 项测试，默认使用 mock 后端，不依赖模型权重和外部网络。
+当前 164 项测试，默认使用 mock 后端，不依赖模型权重和外部网络。
 
 完整的安装、引擎管理、调试台操作和故障排查见 [docs/RUNBOOK.md](docs/RUNBOOK.md)。
 
@@ -309,7 +324,7 @@ voiceforge/
   services.py        推理引擎进程管理
   asr.py             语音识别代理
   cli.py             命令行
-tests/               单元测试、HTTP 测试与文档检查（136 项）；tests/fixtures 放真实录音样例
+tests/               单元测试、HTTP 测试与文档检查（164 项）；tests/fixtures 放真实录音样例
 adapters/            AIRI / my-neuro / Coopanion / Trae 接入示例
 packages/            生成好的宠物语音插件包（Trae 技能包、OpenAI 兼容包；地址为占位值）
 docs/                架构、运行说明、需求对照、测试记录、宠物接入
@@ -351,6 +366,10 @@ tools/asr_server.py  本地 SenseVoice 桥接
 **切换变声器后还是旧声音？**
 
 关闭桌宠的 TTS 缓存；VPet 可用 `voiceforge install --plugin vpet --apply` 自动关闭。
+
+**桌宠装了插件还是不出声？**
+
+先跑 `py -3 "$env:USERPROFILE\.voiceforge\speak.py" --status`，`reachable: true` 说明地址通；再念一句看返回的 `played`。常见原因（token、端口、本机没有播放器、系统音量）与处理方式见 [docs/TRAE-TTS.md](docs/TRAE-TTS.md#56-常见失败对照)。
 
 **流式有文字但没有时间戳？**
 

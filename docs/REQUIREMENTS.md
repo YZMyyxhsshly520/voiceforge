@@ -76,5 +76,5 @@
 | 本地性 | 默认只监听本机 | 默认 `127.0.0.1:8765`；局域网访问可配 token |
 | 安全 | 写操作可控 | `server.token` 开启后写请求校验 Bearer token |
 | 可维护性 | 模块边界清晰 | `server / compat / engine / emotion / speech / voicefx / pets / web` 分层 |
-| 可测试性 | 不依赖模型即可测 | mock 后端 + 临时数据目录，136 项测试无网络/权重依赖 |
+| 可测试性 | 不依赖模型即可测 | mock 后端 + 临时数据目录，164 项测试无网络/权重依赖 |
 | 引擎启动 | 主服务一个命令拉起全部本地引擎 | `voiceforge serve` 按 `engine.enabled/autostart` 并发拉起，ASR 不被 GPT-SoVITS 阻塞 |
