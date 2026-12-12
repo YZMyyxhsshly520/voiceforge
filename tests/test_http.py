@@ -197,7 +197,11 @@ class HttpTest(unittest.TestCase):
         """接入插件后一键开启语音输出：切换即试播，事件默认播放跟随开关。"""
         status, _headers, data = self.request("GET", "/v1/pet/speech")
         self.assertEqual(status, 200)
-        self.assertEqual(json.loads(data)["data"], {})
+        switches = json.loads(data)["data"]
+        self.assertEqual(
+            set(switches), {"openai", "trae", "vpet", "cc-switch", "generic", "coopanion"}
+        )
+        self.assertFalse(any(switches.values()))
 
         with mock.patch("voiceforge.server.petbridge.play_bytes", return_value=True) as play:
             status, _headers, data = self.request(
@@ -225,6 +229,54 @@ class HttpTest(unittest.TestCase):
             "POST", "/v1/pet/speech", {"adapter": "no-such", "enabled": True}
         )
         self.assertEqual(status, 404)
+
+    def test_pet_speech_preview_failure_keeps_switch_off(self) -> None:
+        """试播失败时不落盘，避免用户以为开关已经生效。"""
+        from voiceforge.store import VoiceError
+
+        with mock.patch("voiceforge.server.App.speak", side_effect=VoiceError("合成失败")):
+            status, _headers, data = self.request(
+                "POST", "/v1/pet/speech", {"adapter": "trae", "enabled": True}
+            )
+        self.assertEqual(status, 400, data)
+        self.assertIn("未开启", json.loads(data)["error"]["message"])
+
+        status, _headers, data = self.request("GET", "/v1/pet/speech")
+        self.assertFalse(json.loads(data)["data"]["trae"])
+
+    def test_pet_speech_returns_audio_when_system_play_fails(self) -> None:
+        """服务端放不出声时带回归音频，页面可退回浏览器播放。"""
+        with mock.patch("voiceforge.server.petbridge.play_bytes", return_value=False):
+            status, _headers, data = self.request(
+                "POST", "/v1/pet/speech", {"adapter": "openai", "enabled": True}
+            )
+        payload = json.loads(data)
+        self.assertEqual(status, 200, data)
+        self.assertFalse(payload["played"])
+        self.assertTrue(payload.get("audio_base64"))
+
+    def test_asr_status_endpoint(self) -> None:
+        """插件和页面靠 /v1/asr 判断「听」是否可用。"""
+        status, _headers, data = self.request("GET", "/v1/asr")
+        self.assertEqual(status, 200, data)
+        payload = json.loads(data)
+        self.assertIn("enabled", payload["data"])
+        self.assertIn("reachable", payload["data"])
+        self.assertTrue(payload["guide"])
+        self.assertIn("enable_command", payload)
+        self.assertIn("log", payload)
+
+    def test_transcribe_without_asr_gives_actionable_hint(self) -> None:
+        from voiceforge.multipart import encode_form
+
+        body, content_type = encode_form({}, [("file", "a.wav", b"RIFF" + b"\0" * 100)])
+        with mock.patch("voiceforge.server.proxy_transcribe", side_effect=RuntimeError("连不上 ASR")):
+            status, _headers, data = self.request(
+                "POST", "/v1/audio/transcriptions", raw=body, headers={"Content-Type": content_type}
+            )
+        self.assertEqual(status, 503, data)
+        hint = json.loads(data)["error"]["hint"]
+        self.assertIn("未启用", hint)
 
     def test_compat_tts_get(self) -> None:
         text = urllib.parse.quote("你好呀")

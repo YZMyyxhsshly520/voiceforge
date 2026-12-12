@@ -7,7 +7,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from voiceforge import petbridge
+from voiceforge import petbridge, pets
+from voiceforge.config import AppConfig
 
 
 class ComposeTest(unittest.TestCase):
@@ -61,6 +62,31 @@ class ComposeTest(unittest.TestCase):
     def test_text_is_truncated(self) -> None:
         result = petbridge.compose("codex", {}, event="done", text="很长的句子。" * 40)
         self.assertLessEqual(len(result["text"]), petbridge.MAX_TEXT + 8)
+
+
+class SpeechSwitchTest(unittest.TestCase):
+    """语音输出开关：工具名归属与接入方式 id 必须和对外清单一致。"""
+
+    def test_speech_owner_mapping(self) -> None:
+        self.assertEqual(pets.speech_owner("trae"), "trae")
+        self.assertEqual(pets.speech_owner("vpet"), "vpet")
+        self.assertEqual(pets.speech_owner("coopanion"), "coopanion")
+        for tool in ("openai", "airi", "my-neuro", "sillytavern"):
+            self.assertEqual(pets.speech_owner(tool), "openai")
+        for tool in pets.CC_SWITCH_TOOLS:
+            self.assertEqual(pets.speech_owner(tool), "cc-switch")
+        self.assertEqual(pets.speech_owner("something-else"), "generic")
+        self.assertEqual(pets.speech_owner(""), "generic")
+
+    def test_adapter_ids_and_tool_matrix_stay_in_sync(self) -> None:
+        base = "http://127.0.0.1:1"
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = AppConfig(data_dir=tmp)
+            adapters = pets.adapters(cfg, base, "")
+            self.assertEqual({item["id"] for item in adapters}, set(pets.ADAPTER_IDS))
+            self.assertTrue(all(item["speech"]["enabled"] is False for item in adapters))
+        matrix = {item["id"] for item in pets.tool_matrix(base)}
+        self.assertTrue(pets.CC_SWITCH_TOOLS <= matrix)
 
 
 if __name__ == "__main__":

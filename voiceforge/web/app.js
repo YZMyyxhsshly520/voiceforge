@@ -769,6 +769,23 @@ async function convertSubmit(event) {
 
 /* ---------- 语音识别 ---------- */
 
+async function loadAsrStatus() {
+  const line = $('#asr-status');
+  if (!line) return;
+  try {
+    const data = await (await api('/v1/asr')).json();
+    const info = data.data || {};
+    if (info.reachable) {
+      line.textContent = `ASR 在线：${info.url}（${info.model}），桌宠可以直接「听」`;
+    } else {
+      const tip = (data.guide || [])[1] || `启用命令：${data.enable_command || 'py -3.14 -m voiceforge asr enable --yes'}`;
+      line.textContent = `ASR 未就绪。${tip}${data.log ? `；日志 ${data.log}` : ''}`;
+    }
+  } catch (error) {
+    line.textContent = `ASR 状态读取失败：${error.message}`;
+  }
+}
+
 async function asrSubmit(event) {
   event.preventDefault();
   const button = $('#asr-form button[type="submit"]');
@@ -802,6 +819,20 @@ async function asrSubmit(event) {
 }
 
 /* ---------- 接入 AI 宠物 ---------- */
+
+function playBase64Audio(b64, format = 'wav') {
+  try {
+    const bytes = atob(b64);
+    const buffer = new Uint8Array(bytes.length);
+    for (let i = 0; i < bytes.length; i += 1) buffer[i] = bytes.charCodeAt(i);
+    const url = URL.createObjectURL(new Blob([buffer], { type: `audio/${format}` }));
+    const player = new Audio(url);
+    player.addEventListener('ended', () => URL.revokeObjectURL(url), { once: true });
+    player.play().catch(() => URL.revokeObjectURL(url));
+  } catch (_) {
+    toast('浏览器播放失败，请检查音频设备');
+  }
+}
 
 function copyButton(text, label = '复制配置') {
   const button = document.createElement('button');
@@ -854,25 +885,39 @@ function renderAdapters(payload) {
     speechRow.className = 'row-actions';
     const toggle = document.createElement('button');
     toggle.type = 'button';
-    toggle.className = speech.enabled ? 'ghost active' : 'ghost';
-    toggle.textContent = speech.enabled ? '语音输出已开启（点击关闭）' : '开启语音输出';
+    const renderSpeech = (enabled) => {
+      toggle.className = enabled ? 'ghost active' : 'ghost';
+      toggle.textContent = enabled ? '语音输出已开启（点击关闭）' : '开启语音输出';
+    };
+    renderSpeech(Boolean(speech.enabled));
     toggle.addEventListener('click', async () => {
-      toggle.disabled = true;
+      setBusy(toggle, true, '正在试播…');
       try {
-        const data = await (await api('/v1/pet/speech', {
+        const data = await (await api(speech.toggle_url || '/v1/pet/speech', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ adapter: adapter.id, enabled: !speech.enabled }),
+          body: JSON.stringify({
+            adapter: adapter.id,
+            enabled: !speech.enabled,
+            text: speech.preview_text,
+          }),
         })).json();
         speech.enabled = data.enabled;
-        toggle.className = data.enabled ? 'ghost active' : 'ghost';
-        toggle.textContent = data.enabled ? '语音输出已开启（点击关闭）' : '开启语音输出';
-        if (data.enabled) {
-          toast(`已开启 ${adapter.name} 的语音输出${data.played ? '，示例语音已播放' : ''}`);
-        } else {
+        renderSpeech(data.enabled);
+        if (!data.enabled) {
           toast(`已关闭 ${adapter.name} 的语音输出`);
+        } else if (data.played) {
+          toast(`已开启 ${adapter.name} 的语音输出，示例语音已播放`);
+        } else if (data.audio_base64) {
+          // 服务端放不出声（远端/无音频设备）时，退回浏览器播放，插件仍需保证用户听到
+          playBase64Audio(data.audio_base64, data.format || 'wav');
+          toast(`已开启 ${adapter.name} 的语音输出，本机播放失败，已改用浏览器播放`);
+        } else {
+          toast(`已开启 ${adapter.name} 的语音输出，但本机播放失败：检查音频设备，或把音频取回客户端播放`);
         }
       } catch (error) {
+        // 失败时回到当前真实状态，别停留在「正在试播…」
+        renderSpeech(Boolean(speech.enabled));
         toast(error.message);
       } finally {
         toggle.disabled = false;
@@ -943,6 +988,7 @@ function switchTab(name) {
     $('#pet-list').dataset.loaded = '1';
     loadAdapters();
   }
+  if (name === 'asr') loadAsrStatus();
 }
 
 function init() {
@@ -959,6 +1005,8 @@ function init() {
   $$('.tab').forEach((tab) => tab.addEventListener('click', () => switchTab(tab.dataset.tab)));
   $('#refresh').addEventListener('click', () => { loadHealth(); loadVoices(); });
   $('#voices-reload').addEventListener('click', loadVoices);
+  const asrCheck = $('#asr-check');
+  if (asrCheck) asrCheck.addEventListener('click', loadAsrStatus);
 
   $('#base-url').textContent = `${location.origin}/v1`;
 

@@ -86,6 +86,7 @@ HELP = {
         "POST /cognitiveservices/v1": "Azure TTS 兼容：请求体为 SSML，按 X-Microsoft-OutputFormat 返回音频",
         "POST /v1/text-to-speech/{voice_id}": "ElevenLabs 兼容：{text}，返回 mp3",
         "POST /v1/audio/transcriptions": "OpenAI 兼容语音识别（multipart: file + language，代理到本地 ASR）",
+        "GET /v1/asr": "ASR 状态与修复指引：enabled/reachable/guide/日志路径/启用命令",
         "POST /v1/audio/plan": "只返回分句/停顿/语速/情绪计划，不合成音频（给 Live2D 口型同步）",
         "POST /v1/pet/murmur": "桌宠自言自语/吐槽：{event, speak?, voice?}，文本内嵌 [joy]/[laugh] 等标记",
         "GET /v1/pet/murmur": "列出可用的自言自语事件（idle/busy/night/tease…）",
@@ -487,6 +488,9 @@ def make_handler(app: App):
             if seg == ["v1", "audio", "speech"] and method == "POST":
                 self._speech(query)
                 return
+            if seg == ["v1", "asr"] and method == "GET":
+                self._asr_status()
+                return
             if seg == ["v1", "audio", "transcriptions"] and method == "POST":
                 self._transcribe()
                 return
@@ -530,15 +534,12 @@ def make_handler(app: App):
                 return value
             return str(value or "").strip().lower() in ("1", "true", "yes", "on", "play")
 
-        def _pet_payload(self, tool: str, query: dict, default_play: bool) -> dict:
+        def _pet_payload(self, tool: str, query: dict, default_play: bool, body: dict | None = None) -> dict:
             """把 hook 的原始 JSON / GET 参数 / 普通表单统一成一次宠物事件。"""
-            body = self._body_params() if self.command == "POST" else {}
+            if body is None:
+                body = self._body_params() if self.command == "POST" else {}
             if not isinstance(body, dict):
                 body = {}
-            # /v1/pet/event 的 tool 主要放在 body 里；hook 走 URL，不受影响
-            body_tool = str(body.get("tool") or "").strip()
-            if body_tool and tool == "generic":
-                tool = body_tool
             event = str(body.get("event") or self._q(query, "event") or "")
             text = str(body.get("text") or self._q(query, "text") or "")
             voice = str(body.get("voice") or self._q(query, "voice") or "")
@@ -589,8 +590,12 @@ def make_handler(app: App):
             return result_payload
 
         def _pet_event(self, query: dict) -> None:
-            tool = self._q(query, "tool", "generic")
-            payload = self._pet_payload(tool, query, default_play=False)
+            body = self._body_params() if self.command == "POST" else {}
+            if not isinstance(body, dict):
+                body = {}
+            # /v1/pet/event 的 tool 主要放在 body 里，query 里的作为兜底
+            tool = str(body.get("tool") or self._q(query, "tool", "generic")).strip() or "generic"
+            payload = self._pet_payload(tool, query, default_play=False, body=body)
             payload["hint"] = "加 ?play=1 让服务端直接播放；加 ?audio=1 返回 base64 音频"
             self._json(payload)
 
@@ -601,34 +606,39 @@ def make_handler(app: App):
             self._json(payload)
 
         def _pet_speech(self) -> None:
-            """接入方式的「开启语音输出」开关：切换后立即试播一句，确认插件能出声。"""
+            """接入方式的「开启语音输出」开关：先试播成功再落盘，避免开关开了却没声音。"""
             base = self._base_url()
-            ids = [item["id"] for item in pets.adapters(app.cfg, base, app.resolve_voice(None).id)]
             if self.command != "POST":
                 self._json(
                     {
-                        "data": pets.speech_switches(app.cfg),
-                        "adapters": ids,
+                        "data": pets.speech_all(app.cfg),
+                        "adapters": list(pets.ADAPTER_IDS),
                         "toggle_url": base + "/v1/pet/speech",
                     }
                 )
                 return
             body = self._body_params()
             adapter = str(body.get("adapter") or "").strip().lower()
-            if adapter not in ids:
-                raise VoiceError(f"找不到接入方式：{adapter or '（空）'}，可选：{', '.join(ids)}")
+            if adapter not in pets.ADAPTER_IDS:
+                raise VoiceError(
+                    f"找不到接入方式：{adapter or '（空）'}，可选：{', '.join(pets.ADAPTER_IDS)}"
+                )
             enabled = self._flag(body.get("enabled", True))
+            want_audio = self._flag(body.get("audio", False))
             payload = {
                 "ok": True,
                 "adapter": adapter,
                 "enabled": enabled,
-                "switches": pets.set_speech(app.cfg, adapter, enabled),
                 "toggle_url": base + "/v1/pet/speech",
             }
             if enabled and self._flag(body.get("preview", True)):
                 text = str(body.get("text") or pets.DEFAULT_SPEECH_TEXT)
                 voice = str(body.get("voice") or "") or None
-                data, fmt, result, profile = app.speak(text, voice, "wav", None, {})
+                try:
+                    data, fmt, result, profile = app.speak(text, voice, "wav", None, {})
+                except Exception as exc:  # noqa: BLE001 试播失败就不落盘，保证开关状态可信
+                    raise VoiceError(f"试播失败，未开启 {adapter} 的语音输出：{exc}") from exc
+                played = petbridge.play_bytes(data, fmt)
                 payload.update(
                     {
                         "text": text,
@@ -636,12 +646,35 @@ def make_handler(app: App):
                         "backend": result.backend,
                         "format": fmt,
                         "bytes": len(data),
-                        "played": petbridge.play_bytes(data, fmt),
+                        "played": played,
                     }
                 )
+                # 本机放不出来（服务在远端/无音频设备）时也带上音频，插件或页面可自行播放
+                if want_audio or not played:
+                    payload["audio_base64"] = base64.b64encode(data).decode("ascii")
+            # 试播成功后才写入开关；关闭时直接写
+            try:
+                payload["switches"] = pets.set_speech(app.cfg, adapter, enabled)
+            except OSError as exc:
+                raise VoiceError(f"语音输出开关写入失败：{exc}（检查 data 目录权限）") from exc
             self._json(payload)
 
         # ---------- 语音识别（ASR 代理） ----------
+
+        def _asr_status(self) -> None:
+            """ASR 状态与修复指引：插件和调试页靠它判断桌宠的「听」是否可用。"""
+            info = asr_mod.status(app.cfg)
+            log = Path(app.cfg.data_dir).expanduser().resolve() / "work" / "engine-logs" / "asr.log"
+            self._json(
+                {
+                    "data": info,
+                    "guide": asr_mod.guide(app.cfg),
+                    "log": str(log),
+                    "log_exists": log.is_file(),
+                    "enable_command": "py -3.14 -m voiceforge asr enable --yes",
+                    "start": self._base_url() + "/v1/engines/start",
+                }
+            )
 
         def _transcribe(self) -> None:
             fields, files = parse_form(self._read_body(), self.headers.get("Content-Type", ""))
@@ -651,7 +684,13 @@ def make_handler(app: App):
             try:
                 payload = proxy_transcribe(app.cfg, part.data, part.filename or "audio.wav", fields.get("language", ""))
             except RuntimeError as exc:
-                self._error(503, str(exc), "py -3.14 -m voiceforge asr enable --yes 可以一键启用本地识别")
+                if not app.cfg.asr.enabled:
+                    hint = "ASR 未启用：在 /ui 的「语音识别」页点「检查 ASR 状态」，或运行 py -3.14 -m voiceforge asr enable --yes"
+                elif not asr_mod.status(app.cfg)["reachable"]:
+                    hint = "ASR 已启用但服务没起来：看 data/work/engine-logs/asr.log，或 POST /v1/engines/start {\"names\": [\"asr\"]}"
+                else:
+                    hint = "ASR 在线但这次识别失败：稍后重试，或换一段更短的音频"
+                self._error(503, str(exc), hint)
                 return
             self._json(payload)
 

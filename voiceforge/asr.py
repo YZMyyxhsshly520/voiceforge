@@ -150,11 +150,13 @@ def proxy_transcribe(cfg: AppConfig, audio: bytes, filename: str, language: str 
         with urllib.request.urlopen(request, timeout=cfg.asr.timeout) as response:
             payload = json.loads(response.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
-        detail = exc.read().decode("utf-8", "replace")
+        detail = exc.read().decode("utf-8", "replace")[:300]
+        if exc.code == 503:
+            raise RuntimeError(f"ASR 正在加载模型或暂不可用，稍后重试（{detail}）") from exc
         raise RuntimeError(f"ASR 返回 {exc.code}：{detail}") from exc
     except OSError as exc:
         raise RuntimeError(
-            f"连不上 ASR 服务 {cfg.asr.url}，先运行 py -3.14 -m voiceforge asr enable --yes"
+            f"连不上 ASR 服务 {cfg.asr.url}：检查引擎状态，或运行 py -3.14 -m voiceforge asr enable --yes"
         ) from exc
     if not isinstance(payload, dict) or "text" not in payload:
         raise RuntimeError(f"ASR 返回格式不对：{payload}")

@@ -296,7 +296,11 @@
     <div class="grid two">
       <div class="card">
         <h2>本地语音识别</h2>
+        <p class="hint" id="asr-status">ASR 状态检查中…</p>
         <p class="hint" id="asr-hint">把音频转成文字，代理到本地 SenseVoice。首次启用会下载模型。</p>
+        <div class="actions">
+          <button id="asr-check" class="ghost" type="button">检查 ASR 状态</button>
+        </div>
         <form id="asr-form">
           <label class="field">音频文件
             <input id="asr-file" type="file" accept="audio/*" required>

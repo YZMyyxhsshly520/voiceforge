@@ -13,6 +13,8 @@ Trae 的桌面宠物（悬浮球、TRAE Pets）目前没有公开的「自定义
 from __future__ import annotations
 
 import json
+import os
+import threading
 from pathlib import Path
 
 from . import __version__
@@ -49,6 +51,8 @@ def _fill(base: str) -> dict:
 # 「开启语音输出」开关：按接入方式落盘在 data/pet_speech.json，重启后保持
 SPEECH_FILE = "pet_speech.json"
 DEFAULT_SPEECH_TEXT = "你好，语音输出已经打开啦。"
+# 接入方式 id 的唯一来源：参数校验、GET 全量状态、接入卡片注入都用它
+ADAPTER_IDS = ("openai", "trae", "vpet", "cc-switch", "generic", "coopanion")
 
 # hook 里的工具名 → 接入方式 id；没显式传 play 时，事件是否出声跟随该开关
 CC_SWITCH_TOOLS = frozenset(
@@ -76,15 +80,41 @@ def speech_owner(tool: str) -> str:
     return "generic"
 
 
+_SPEECH_CACHE: dict[str, tuple[int, dict[str, bool]]] = {}
+_SPEECH_LOCK = threading.Lock()
+
+
+def _speech_path(cfg: AppConfig) -> Path:
+    return Path(cfg.data_dir).expanduser() / SPEECH_FILE
+
+
 def speech_switches(cfg: AppConfig) -> dict[str, bool]:
-    path = Path(cfg.data_dir).expanduser() / SPEECH_FILE
+    """读开关；文件没变时复用缓存，Hook 高频调用不会反复读盘。"""
+    path = _speech_path(cfg)
+    try:
+        stamp = path.stat().st_mtime_ns
+    except OSError:
+        return {}
+    with _SPEECH_LOCK:
+        cached = _SPEECH_CACHE.get(str(path))
+        if cached and cached[0] == stamp:
+            return dict(cached[1])
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         return {}
     if not isinstance(raw, dict):
         return {}
-    return {str(key): bool(value) for key, value in raw.items()}
+    switches = {str(key): bool(value) for key, value in raw.items()}
+    with _SPEECH_LOCK:
+        _SPEECH_CACHE[str(path)] = (stamp, switches)
+    return dict(switches)
+
+
+def speech_all(cfg: AppConfig) -> dict[str, bool]:
+    """所有接入方式的开关；未设置的一律 false，调用方不用再补默认值。"""
+    switches = speech_switches(cfg)
+    return {adapter: bool(switches.get(adapter, False)) for adapter in ADAPTER_IDS}
 
 
 def speech_enabled(cfg: AppConfig, adapter: str) -> bool:
@@ -94,10 +124,16 @@ def speech_enabled(cfg: AppConfig, adapter: str) -> bool:
 def set_speech(cfg: AppConfig, adapter: str, enabled: bool) -> dict[str, bool]:
     switches = speech_switches(cfg)
     switches[str(adapter)] = bool(enabled)
-    path = Path(cfg.data_dir).expanduser() / SPEECH_FILE
+    path = _speech_path(cfg)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(switches, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    return switches
+    # 先写临时文件再替换，进程中断也不会留下半截 JSON
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(switches, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    os.replace(tmp, path)
+    result = {key: bool(switches.get(key, False)) for key in ADAPTER_IDS}
+    with _SPEECH_LOCK:
+        _SPEECH_CACHE[str(path)] = (path.stat().st_mtime_ns, switches)
+    return result
 
 
 def _tts_body(voice: str) -> dict:
@@ -372,10 +408,10 @@ def adapters(cfg: AppConfig, base: str, default_voice: str = "") -> list[dict]:
         },
     ]
     # 每个接入方式都带「开启语音输出」开关与试播文案，UI 和插件读同一个状态
-    switches = speech_switches(cfg)
+    switches = speech_all(cfg)
     for item in items:
         item["speech"] = {
-            "enabled": bool(switches.get(item["id"], False)),
+            "enabled": switches[item["id"]],
             "toggle_url": base + "/v1/pet/speech",
             "preview_text": DEFAULT_SPEECH_TEXT,
         }
@@ -411,7 +447,7 @@ def manifest(cfg: AppConfig, base: str, default_voice: str = "", voices: list[st
         "pet_tools": base + "/v1/pet/tools",
         "speech_output": {
             "toggle_url": base + "/v1/pet/speech",
-            "enabled": sorted(key for key, value in speech_switches(cfg).items() if value),
+            "enabled": sorted(adapter for adapter, value in speech_all(cfg).items() if value),
             "note": "GET 查开关，POST {adapter, enabled} 切换；开启后 /v1/pet/event 默认播放",
         },
         "headers": {

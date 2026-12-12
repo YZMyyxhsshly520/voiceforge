@@ -286,7 +286,7 @@ Trae 宠物没有公开的自定义 TTS 输出接口，适配器按三条路给�
 - 合成调试 → `POST /v1/audio/speech`，读取 `X-Voiceforge-*` 响应头展示后端/情绪/分句/时间戳；情绪参数四滑块以 `emotion_params` 随请求发送，支持单独试听；
 - 音色克隆 → `POST /v1/voices/import/upload`（参考音频，可选 `.pth`/`.index`）与 `POST /v1/voices/clone`（角色名检索）；页面默认只保留拖拽区 + 可选名称，音频放入后自动用文件名补名称，并用 `GET /v1/voices/match` 提示可复用的 RVC 权重；角色预设、参考文本、手动上传权重收进「高级选项」；
 - 音色转换 → `POST /convert`（multipart：`file` + `voice` + `pitch` + `indexRate` + `protect`）；有 RVC 权重直接换声，只有参考音频时自动转写后用参考音色重新合成，响应头 `X-Voiceforge-Convert-Mode` 标明实际模式；
-- 语音识别 → `POST /v1/audio/transcriptions`（multipart：`file` + `language`）；
+- 语音识别 → `POST /v1/audio/transcriptions`（multipart：`file` + `language`）；面板顶部用 `GET /v1/asr` 显示 ASR 在线状态、启用命令与日志路径，识别失败按「未启用 / 引擎未起 / 识别失败」给出不同提示；
 - 接入 AI 宠物 → `GET /v1/pet/adapters`，展示可复制的配置与接口地址；每张卡片带「开启语音输出」按键，点击后用 `POST /v1/pet/speech` 切换状态并试播一句。
 
 静态服务只取 `Path(name).name`，不接受子目录和 `..`，避免路径穿越；HTML/JS/CSS 全部 `no-cache`，改完刷新即生效。

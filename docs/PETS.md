@@ -162,7 +162,7 @@ curl.exe -X POST http://127.0.0.1:8765/v1/pet/event `
 | `text` | 覆盖默认台词，可直接带 `[joy]` 等标记 |
 | `voice` | 音色 id，留空用默认音色 |
 | `speak` | 是否合成，默认 true |
-| `play` | 是否在本机播放；event 默认 false，hook 默认 true |
+| `play` | 是否在本机播放；不传时跟随该接入方式的「语音输出」开关（见第 6 节），hook 默认 true |
 | `audio` | 是否在 JSON 里返回 `audio_base64` |
 
 响应示例：
@@ -185,10 +185,36 @@ curl.exe -X POST http://127.0.0.1:8765/v1/pet/event `
 }
 ```
 
-## 6. 注意
+## 6. 开启语音输出（按键）
+
+第三方桌宠自身通常没有可编程的语音开关，因此按键由 voiceforge 的接入页提供，点一下即作用于对应的桌宠/插件。接入插件后不需要再改配置：
+
+1. 打开 `http://127.0.0.1:8765/ui`，切到「接入 AI 宠物」；
+2. 找到刚接入的方式（Trae / VPet / 通用 OpenAI / CC Switch / 通用 HTTP / Coopanion），点卡片底部的「开启语音输出」；
+3. 按钮变为「语音输出已开启（点击关闭）」，服务会立即合成并播放一句示例，确认这条链路能出声；试播失败时开关不会打开，接口返回失败原因；服务端放不出声时接口会附 `audio_base64`，页面自动改用浏览器播放，插件也可请求 `audio=1` 自行播放；
+4. 之后该接入方式收到的事件不传 `play` 时默认播放；再点一次按钮关闭，恢复默认静默。
+
+`play` 的优先级：请求显式传参 > 该接入方式的语音输出开关 > 接口默认值（event 静默、hook 播放）。
+
+开关按接入方式保存在 `data/pet_speech.json`，重启服务后保持。脚本里等价切换：
+
+```powershell
+# 查看当前开关
+curl.exe http://127.0.0.1:8765/v1/pet/speech
+
+# 开启 CC Switch 工具的语音输出
+curl.exe -X POST http://127.0.0.1:8765/v1/pet/speech `
+  -H "Content-Type: application/json" `
+  -d '{\"adapter\":\"cc-switch\",\"enabled\":true}'
+```
+
+`adapter` 可选：`openai`、`trae`、`vpet`、`cc-switch`、`generic`、`coopanion`。Hook 里的工具名会自动归到对应接入方式，例如 `claude-code`、`codex` 都归 `cc-switch`。
+
+## 7. 注意
 
 - 播放发生在**运行服务的那台机器**；如果服务跑在远端，用 `audio=1` 取回音频自行播放。
 - Hook 默认 `play=true`，测试或静默场景用 `?play=0`。
 - 事件正文会截断到 140 字，避免把整段代码念出来。
 - 服务默认只监听 `127.0.0.1`；局域网共享时设置 `server.token`，并在 Hook URL 里带 `token`。
 - 各工具的 Hook/插件字段可能随版本变化，以 `/v1/pet/tools` 返回的 `how` 和该工具官方文档为准。
+- 桌宠的「听」是否可用，用 `GET /v1/asr` 自查：返回 `enabled`、`reachable`、`guide`、日志路径和启用命令，插件可把它当 STT 健康检查。

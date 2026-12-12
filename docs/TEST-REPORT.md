@@ -78,6 +78,9 @@ OK
 | E22 | 真实录音克隆 | `POST /v1/voices/import/upload`，`reference=recorder.m4a`，`consent=true` | 201；`kind=reference`、`files.ref_audio=ref.m4a`、`ready=true`；录音可直接建档 | 通过 |
 | E23 | 真实录音参考转换 | `POST /convert`，`file=recorder.m4a`，`voice=录音机测试音色`（只有参考音频） | 200；1,211,056 字节 wav；`X-Voiceforge-Convert-Mode: reference`、`X-Voiceforge-Backend: edge` | 通过 |
 | E24 | 清理测试档案 | `DELETE /v1/voices/录音机测试音色` | 200；`deleted` 返回档案名 | 通过 |
+| E25 | 语音输出按键 | 打开 `/ui` → 「接入 AI 宠物」→ 点 VPet 卡片「开启语音输出」 | 6 张卡片均有按钮；按钮变为「语音输出已开启（点击关闭）」；示例语音播放；`GET /v1/pet/speech` 返回 `{"vpet": true}` | 通过 |
+| E26 | 语音输出失败兜底 | `POST /v1/pet/speech` 且模拟本机播放失败 | 200；`played=false`；返回 `audio_base64`；页面改用浏览器播放 | 通过 |
+| E27 | ASR 状态自查 | `GET /v1/asr` | 200；`enabled`、`reachable`、`guide`、日志路径与启用命令齐全；未启用时识别接口 hint 指向启用命令 | 通过 |
 
 ## 4. 浏览器验证
 

@@ -26,7 +26,7 @@
 | 变声器 | 12 种预设：清晰、可爱、低沉、机器人、电台、童声、空灵、长者… |
 | 音色档案 | RVC 权重、参考音频、Edge 内置音色、社区音色包、zip 导入导出 |
 | 音色克隆/转换 | 参考音频零样本建档，自动匹配已有 RVC 权重；`/convert` 有 RVC 用 RVC，没有则走「识别 → 参考音色合成」 |
-| 语音识别 | `/v1/audio/transcriptions` 代理本地 SenseVoice；启用后随主服务自动启动 |
+| 语音识别 | `/v1/audio/transcriptions` 代理本地 SenseVoice；启用后随主服务自动启动；`GET /v1/asr` 自查状态与修复指引 |
 | 自言自语 | 12 类事件的内置台词，可直接合成 |
 | AI 宠物接入 | `/v1/pet/manifest`、`/v1/pet/adapters`，含 Trae 专用方案；接入后卡片带「开启语音输出」按键 |
 | 通用宠物事件桥 | `/v1/pet/hook/{tool}`、`/v1/pet/event`，覆盖 CC Switch 管理的 16 个 AI 工具与常见桌宠 |
@@ -152,6 +152,7 @@ python -m unittest discover -s tests -v
 | POST | `/v1/audio/speech` | OpenAI 兼容合成；`stream=true` 可流式 |
 | POST | `/v1/audio/plan` | 只返回分句/停顿/语速/情绪计划 |
 | POST | `/v1/audio/transcriptions` | OpenAI 兼容语音识别 |
+| GET | `/v1/asr` | ASR 状态、修复指引、日志路径与启用命令 |
 | GET/POST | `/tts`、`/api/tts`、`/v1/tts` | 通用桌宠协议，字段自动归一 |
 | POST | `/cognitiveservices/v1` | Azure SSML 兼容 |
 | POST | `/v1/text-to-speech/{voice_id}` | ElevenLabs 兼容 |
@@ -216,6 +217,8 @@ CC Switch 本身是供应商切换器，没有统一宠物 API；它管理的 16
 - `voiceforge hook <tool>`：命令行桥接，读 stdin/参数并转发。
 
 完整矩阵、各工具配置片段和事件字段见 [docs/PETS.md](docs/PETS.md)。
+
+接入插件后，在 `/ui` 的「接入 AI 宠物」页点每张卡片底部的「开启语音输出」按钮即可打开该方式的语音输出，并立即试播一句确认；状态保存在 `data/pet_speech.json`，对应接口 `GET/POST /v1/pet/speech`。详细步骤见 [docs/RUNBOOK.md](docs/RUNBOOK.md#开启语音输出按键)。
 
 ## 配置
 

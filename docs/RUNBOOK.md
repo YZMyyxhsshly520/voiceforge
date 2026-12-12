@@ -68,7 +68,7 @@ voiceforge serve --host 0.0.0.0 --port 8765 --token my-secret
 | 接口清单 | `http://127.0.0.1:8765/v1/pet/manifest` | 返回 TTS/STT/克隆/转换地址 |
 | 工具矩阵 | `http://127.0.0.1:8765/v1/pet/tools` | 16 个 CC Switch 工具 + 常见桌宠的接入方式 |
 | 命令行自检 | `voiceforge doctor` | 打印引擎、ffmpeg、Edge、检索源状态 |
-| 单元测试 | `python -m unittest discover -s tests -v` | 全部通过（当前 136 项） |
+| 单元测试 | `python -m unittest discover -s tests -v` | 全部通过（当前 137 项） |
 
 最小合成请求：
 
@@ -116,8 +116,8 @@ curl.exe -X POST http://127.0.0.1:8765/v1/engines/start `
 1. **合成调试**：文本、音色、语气、情绪、语速、音高、音量、情绪强度、口语填充、变声器；选中情绪后可拖动语速/音量/停顿/音高四个滑块，点「试听此情绪」单独试听，参数随请求发送。
 2. **音色克隆**：拖拽或点击上传 3–10 秒参考音频即可，名称留空会自动用文件名；页面用 `/v1/voices/match` 提示本地已存在的同名 RVC 权重并自动复用。角色描述、5 个预设、参考文本和手动 `.pth`/`.index` 收在「高级选项」里。
 3. **音色转换**：上传源音频，选目标音色；有 RVC 权重直接换声，只有参考音频时页面会提示将走「语音识别 → 参考音色合成」，转换完成后显示实际模式和识别文本。
-4. **语音识别**：上传音频转文字，可一键送回合成调试。
-5. **接入 AI 宠物**：查看 Trae、VPet、通用桌宠的配置和接口地址，可一键复制。
+4. **语音识别**：上传音频转文字，可一键送回合成调试；面板顶部显示 ASR 在线状态，失败时给出启用命令与日志路径。
+5. **接入 AI 宠物**：查看 Trae、VPet、通用桌宠的配置和接口地址，可一键复制；每张卡片底部都有「开启语音输出」按钮，点击即开启并试播。
 
 服务端设置 `server.token` 后，在页面顶部填入 token 即可；token 保存在浏览器 localStorage，不会写进 URL。
 
@@ -163,6 +163,28 @@ curl.exe -X POST http://127.0.0.1:8765/v1/pet/event `
 ```
 
 `/v1/pet/hook/{tool}` 默认播放，测试时加 `?play=0`；服务在远端时用 `audio=true` 取回 base64 音频。各工具配置片段见 [PETS.md](PETS.md)。
+
+### 开启语音输出（按键）
+
+第三方桌宠自身通常没有可编程的语音开关，所以按键放在 voiceforge 的接入页：它作用于对应的桌宠/插件，点一下即生效。接好插件后，打开 `http://127.0.0.1:8765/ui`，切到「接入 AI 宠物」：
+
+1. 每张接入卡片底部都有「开启语音输出」按钮，点一下按钮变为「语音输出已开启（点击关闭）」，同时立即试播一句「你好，语音输出已经打开啦。」，确认该接入方式能出声；试播失败时开关不会打开，页面会提示失败原因；服务端放不出声时（远端部署、无音频设备）会自动改用浏览器播放；
+2. 开启后，这个接入方式收到的事件不传 `play` 时默认在本机播放（`trae` / `vpet` / `cc-switch` 下的 16 个工具 / `openai` / `coopanion` / `generic` 各算一个开关）；
+3. 再点一次即可关闭，事件恢复默认静默；Hook 本身仍默认播放，需要静默时加 `?play=0` 覆盖。
+
+开关状态保存在 `data/pet_speech.json`，重启服务后保持。命令行等价写法：
+
+```powershell
+# 查看各接入方式的开关
+curl.exe http://127.0.0.1:8765/v1/pet/speech
+
+# 开启 VPet 的语音输出；preview=false 表示不试播
+curl.exe -X POST http://127.0.0.1:8765/v1/pet/speech `
+  -H "Content-Type: application/json" `
+  -d '{\"adapter\":\"vpet\",\"enabled\":true,\"preview\":false}'
+```
+
+`adapter` 可选：`openai`、`trae`、`vpet`、`cc-switch`、`generic`、`coopanion`。
 
 ## 8. 常用运维
 
