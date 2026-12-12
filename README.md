@@ -157,6 +157,10 @@ python -m unittest discover -s tests -v
 | 语音识别 | 上传音频转文字，可一键把结果送回合成调试 |
 | 接入 AI 宠物 | 列出 Trae、VPet、通用桌宠的配置与接口；每张卡片可一键安装/下载宠物语音插件（Trae 装技能，其余写 `~/.voiceforge/adapters`），并复制配置 |
 
+![声音调试台 · 合成调试](docs/images/ui-synth.png)
+
+五个标签页的界面截图与逐项功能说明见 [docs/UI.md](docs/UI.md)。
+
 服务端设置 `server.token` 后，在页面顶部填入 token 即可（保存在浏览器 localStorage）。
 
 ## HTTP API
@@ -341,6 +345,7 @@ tools/asr_server.py  本地 SenseVoice 桥接
 | [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md) | 需求对照表：需求 → 实现 → 验证 |
 | [docs/PETS.md](docs/PETS.md) | CC Switch/多工具宠物接入、事件归一、各工具配置片段、通用插件包 |
 | [docs/TRAE-TTS.md](docs/TRAE-TTS.md) | Trae 宠物接入：装插件、配置 TTS 地址、验证语音输出与排障 |
+| [docs/UI.md](docs/UI.md) | 声音调试台导览：五个标签页截图与功能说明 |
 | [docs/TEST-REPORT.md](docs/TEST-REPORT.md) | 自动化测试、真实接口、浏览器验证与 CI 记录 |
 
 ## 数据与模型
