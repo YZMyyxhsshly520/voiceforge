@@ -81,6 +81,7 @@ OK
 | E25 | 语音输出按键 | 打开 `/ui` → 「接入 AI 宠物」→ 点 VPet 卡片「开启语音输出」 | 6 张卡片均有按钮；按钮变为「语音输出已开启（点击关闭）」；示例语音播放；`GET /v1/pet/speech` 返回 `{"vpet": true}` | 通过 |
 | E26 | 语音输出失败兜底 | `POST /v1/pet/speech` 且模拟本机播放失败 | 200；`played=false`；返回 `audio_base64`；页面改用浏览器播放 | 通过 |
 | E27 | ASR 状态自查 | `GET /v1/asr` | 200；`enabled`、`reachable`、`guide`、日志路径与启用命令齐全；未启用时识别接口 hint 指向启用命令 | 通过 |
+| E28 | 旧进程缺新接口 | 对旧服务请求 `GET /v1/pet/speech` | 404；hint 提示「重启 voiceforge serve」；`/health` 的 `version` 可判断版本 | 通过 |
 
 ## 4. 浏览器验证
 

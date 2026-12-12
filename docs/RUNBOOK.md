@@ -186,8 +186,20 @@ curl.exe -X POST http://127.0.0.1:8765/v1/pet/speech `
 
 `adapter` 可选：`openai`、`trae`、`vpet`、`cc-switch`、`generic`、`coopanion`。
 
-## 8. 常用运维
+### 接口返回 404/501（没有这个接口）
 
+升级后旧进程不会自动加载新接口，`/v1/pet/speech` 这类新路由会报 404/501：
+
+```powershell
+curl.exe http://127.0.0.1:8765/health          # 看 version 是否最新
+Get-NetTCPConnection -LocalPort 8765 -State Listen | Select-Object OwningProcess
+Stop-Process -Id <上面查到的进程号>
+voiceforge serve
+```
+
+服务端对未知路由统一返回 404，并在 hint 里提示重启；旧版服务上调试页会把按钮显示为「当前服务版本不含语音输出接口」。
+
+## 8. 常用运维
 ```powershell
 voiceforge voices                 # 列出音色
 voiceforge say "你好"             # 逐句流式试听

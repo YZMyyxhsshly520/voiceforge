@@ -55,11 +55,19 @@ class HttpTest(unittest.TestCase):
         self.assertEqual(status, 200)
         payload = json.loads(data)
         self.assertTrue(payload["ok"])
+        self.assertIn("version", payload)
         self.assertEqual(payload["voices"], 0)
         # 引擎状态要能在 /health 里看到，安装插件时靠它轮询
         names = [item["name"] for item in payload["engines"]]
         self.assertEqual(names[:2], ["gptsovits", "rvc"])
         self.assertIn("asr", names)
+
+    def test_unknown_route_hints_restart(self) -> None:
+        """旧进程没有新接口时，提示要重启/升级，而不是只给一个 404。"""
+        status, _headers, data = self.request("GET", "/v1/pet/not-exist")
+        self.assertEqual(status, 404)
+        hint = json.loads(data)["error"]["hint"]
+        self.assertIn("重启", hint)
 
     def test_engines_listing(self) -> None:
         status, _headers, data = self.request("GET", "/v1/engines")

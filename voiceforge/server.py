@@ -17,6 +17,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from . import audio, clone, compat, importer, matcher, murmur, packs, pets, petbridge, speech, voicefx
+from . import __version__
 from . import asr as asr_mod
 from .backends import SynthEngine
 from .backends.edge import EDGE_VOICES
@@ -365,6 +366,8 @@ def make_handler(app: App):
                 self._json(
                     {
                         "ok": True,
+                        "version": __version__,
+                        "routes": len(HELP.get("routes") or {}),
                         "voices": len(app.store.list()),
                         "backends": app.engine.status(),
                         "engines": app.services.status(),
@@ -500,7 +503,11 @@ def make_handler(app: App):
             if seg[:2] == ["v1", "voices"]:
                 self._voices(method, seg[2:], query)
                 return
-            self._error(404, f"没有这个接口：/{'/'.join(seg)}", "GET / 可以看到全部路由")
+            self._error(
+                404,
+                f"没有这个接口：/{'/'.join(seg)}",
+                "GET / 可以看到全部路由；如果是刚升级的版本，请重启 voiceforge serve——旧进程不会加载新接口",
+            )
 
         # ---------- AI 宠物接入 ----------
 

@@ -885,44 +885,50 @@ function renderAdapters(payload) {
     speechRow.className = 'row-actions';
     const toggle = document.createElement('button');
     toggle.type = 'button';
-    const renderSpeech = (enabled) => {
-      toggle.className = enabled ? 'ghost active' : 'ghost';
-      toggle.textContent = enabled ? '语音输出已开启（点击关闭）' : '开启语音输出';
-    };
-    renderSpeech(Boolean(speech.enabled));
-    toggle.addEventListener('click', async () => {
-      setBusy(toggle, true, '正在试播…');
-      try {
-        const data = await (await api(speech.toggle_url || '/v1/pet/speech', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            adapter: adapter.id,
-            enabled: !speech.enabled,
-            text: speech.preview_text,
-          }),
-        })).json();
-        speech.enabled = data.enabled;
-        renderSpeech(data.enabled);
-        if (!data.enabled) {
-          toast(`已关闭 ${adapter.name} 的语音输出`);
-        } else if (data.played) {
-          toast(`已开启 ${adapter.name} 的语音输出，示例语音已播放`);
-        } else if (data.audio_base64) {
-          // 服务端放不出声（远端/无音频设备）时，退回浏览器播放，插件仍需保证用户听到
-          playBase64Audio(data.audio_base64, data.format || 'wav');
-          toast(`已开启 ${adapter.name} 的语音输出，本机播放失败，已改用浏览器播放`);
-        } else {
-          toast(`已开启 ${adapter.name} 的语音输出，但本机播放失败：检查音频设备，或把音频取回客户端播放`);
+    if (!adapter.speech || !adapter.speech.toggle_url) {
+      // 旧版服务没有这个接口，直接禁用并说明，避免点出 404/501
+      toggle.disabled = true;
+      toggle.textContent = '当前服务版本不含语音输出接口';
+    } else {
+      const renderSpeech = (enabled) => {
+        toggle.className = enabled ? 'ghost active' : 'ghost';
+        toggle.textContent = enabled ? '语音输出已开启（点击关闭）' : '开启语音输出';
+      };
+      renderSpeech(Boolean(speech.enabled));
+      toggle.addEventListener('click', async () => {
+        setBusy(toggle, true, '正在试播…');
+        try {
+          const data = await (await api(speech.toggle_url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              adapter: adapter.id,
+              enabled: !speech.enabled,
+              text: speech.preview_text,
+            }),
+          })).json();
+          speech.enabled = data.enabled;
+          renderSpeech(data.enabled);
+          if (!data.enabled) {
+            toast(`已关闭 ${adapter.name} 的语音输出`);
+          } else if (data.played) {
+            toast(`已开启 ${adapter.name} 的语音输出，示例语音已播放`);
+          } else if (data.audio_base64) {
+            // 服务端放不出声（远端/无音频设备）时，退回浏览器播放，插件仍需保证用户听到
+            playBase64Audio(data.audio_base64, data.format || 'wav');
+            toast(`已开启 ${adapter.name} 的语音输出，本机播放失败，已改用浏览器播放`);
+          } else {
+            toast(`已开启 ${adapter.name} 的语音输出，但本机播放失败：检查音频设备，或把音频取回客户端播放`);
+          }
+        } catch (error) {
+          // 失败时回到当前真实状态，别停留在「正在试播…」
+          renderSpeech(Boolean(speech.enabled));
+          toast(error.message);
+        } finally {
+          toggle.disabled = false;
         }
-      } catch (error) {
-        // 失败时回到当前真实状态，别停留在「正在试播…」
-        renderSpeech(Boolean(speech.enabled));
-        toast(error.message);
-      } finally {
-        toggle.disabled = false;
-      }
-    });
+      });
+    }
     speechRow.appendChild(toggle);
     card.appendChild(speechRow);
 

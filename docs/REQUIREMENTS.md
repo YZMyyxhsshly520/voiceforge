@@ -32,6 +32,7 @@
 | R21 | 音色转换支持直接走参考音频克隆 | `/convert` 无 RVC 权重时 `_reference_convert`：ASR 转写 → 用参考音色合成；RVC 不可用也回退；响应头 `X-Voiceforge-Convert-Mode` / `X-Voiceforge-Transcript` | `tests/test_clone_recorder.py::test_recorder_convert_falls_back_to_reference`、真实录音 `/convert` 返回 `reference` 模式、ASR 识别成功 | ✅ |
 | R22 | 桌宠 / AI 宠物接入插件后可一键开启语音输出 | 接入卡片「开启语音输出」按钮；`GET/POST /v1/pet/speech` 落盘 `data/pet_speech.json`；开启后 `/v1/pet/event` 默认播放，切换时立即试播 | `tests/test_http.py::test_pet_speech_toggle`、浏览器实测 | ✅ |
 | R23 | 开启语音输出失败可诊断，语音输入（ASR）可自查 | 试播失败不落盘；`played=false` 时返回 `audio_base64`，页面自动改用浏览器播放；`GET /v1/asr` 返回状态/指引/日志；识别失败按「未启用 / 引擎未起 / 识别失败」给不同 hint | `tests/test_http.py`（试播失败、audio 回退、`/v1/asr`、未启用 hint）、浏览器实测 | ✅ |
+| R24 | 旧进程缺新接口时可诊断 | 未知路由统一 404 且 hint 提示重启/升级；`/health` 返回 `version` 与路由数；旧版服务上调试页禁用语音输出按钮并说明 | `tests/test_http.py`（`/health` version、未知路由 hint）、浏览器实测 | ✅ |
 
 > R19 说明：ASR 的启用开关是 `asr.enabled`，写入配置后 `voiceforge serve` 会自动拉起；`auto_start=false` 时只允许手动启动。RVC 权重无法从一段音频即时训练，R20 的“自动配置”是自动匹配并复用已有权重，未命中则建参考音频档案，由 R21 负责转换。
 
