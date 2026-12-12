@@ -2,6 +2,8 @@
 
 本文描述 Voiceforge 的模块边界、请求生命周期、流式协议和扩展方式。
 
+相关文档：[运行说明](RUNBOOK.md) · [需求对照表](REQUIREMENTS.md) · [测试记录](TEST-REPORT.md) · [README](../README.md)
+
 ## 1. 目标与约束
 
 - **桌宠优先**：低延迟、短句可播、可选情感和角色音色。
@@ -11,7 +13,44 @@
 - **可视化调试**：服务端同源托管 `web/` 下的静态页面，打开 `/ui` 就能调声音，不需要另起前端工程。
 - **不把模型塞进仓库**：代码与权重分离，`data/` 下的模型、音频、日志默认不入库。
 
-## 2. 组件图
+## 2. 架构图
+
+### 2.1 系统上下文
+
+```mermaid
+flowchart LR
+    subgraph Users[使用者]
+        Pet[桌宠 / AI 宠物<br/>Trae、VPet、AIRI、my-neuro]
+        Dev[开发者浏览器]
+    end
+
+    subgraph Service[Voiceforge 本机服务 :8765]
+        API[HTTP API<br/>OpenAI 兼容 / 通用协议]
+        UI[声音调试台<br/>/ui]
+        Pipe[文本 → 合成 → 变声 → 后处理]
+        Store[(音色档案<br/>data/voices)]
+    end
+
+    subgraph Engines[本地推理引擎]
+        GSV[GPT-SoVITS<br/>:5000]
+        RVCE[RVC<br/>:9881]
+        ASRE[SenseVoice ASR<br/>:9883]
+    end
+
+    Edge[Edge TTS<br/>在线拟人兜底]
+
+    Pet -->|TTS / STT / 克隆 / 转换| API
+    Dev --> UI
+    UI --> API
+    API --> Pipe
+    API --> Store
+    API -->|语音识别| ASRE
+    Pipe --> GSV
+    Pipe --> RVCE
+    Pipe --> Edge
+```
+
+### 2.2 组件图
 
 ```mermaid
 flowchart TB
@@ -26,6 +65,7 @@ flowchart TB
     subgraph API[HTTP 层]
         Server[server.py<br/>OpenAI 兼容 / 路由 / 鉴权 / 静态页面]
         Pets[pets.py<br/>宠物接入清单]
+        ASRMod[asr.py<br/>识别代理]
     end
 
     subgraph Text[文本与韵律]
@@ -53,11 +93,14 @@ flowchart TB
         Presets[presets.py<br/>内置档案]
         Services[services.py<br/>引擎进程]
         Murmur[murmur.py<br/>自言自语]
+        ASRService[tools/asr_server.py<br/>SenseVoice :9883]
     end
 
     Client --> Server
     WebUI --> Server
     Server --> Pets
+    Server --> ASRMod
+    ASRMod --> ASRService
     Server --> Emotion
     Emotion --> Speech
     Speech --> Synth
@@ -77,6 +120,7 @@ flowchart TB
     Presets --> Store
     Services --> GPT
     Services --> RVC
+    Services --> ASRService
     Murmur --> Speech
 ```
 
@@ -222,17 +266,18 @@ Trae 宠物没有公开的自定义 TTS 输出接口，适配器按三条路给�
 
 | 路由 | 文件 | 说明 |
 |---|---|---|
-| `GET /ui`、`/debug` | `index.html` | 单页四个标签 |
+| `GET /ui`、`/debug` | `index.html` | 单页五个标签 |
 | `GET /ui/app.js` | `app.js` | fetch 调用 `/v1/*`，token 加在 Authorization |
 | `GET /ui/style.css` | `style.css` | 深色主题，无外部依赖 |
 | `GET /`（Accept: text/html） | — | 302 跳到 `/ui`，脚本访问仍返回 JSON 帮助 |
 
-四个标签分别复用现有接口，没有为页面新增合成逻辑：
+五个标签分别复用现有接口，没有为页面新增合成逻辑：
 
 - 合成调试 → `POST /v1/audio/speech`，读取 `X-Voiceforge-*` 响应头展示后端/情绪/分句/时间戳；
 - 音色克隆 → `POST /v1/voices/import/upload`（参考音频，可选 `.pth`/`.index`）与 `POST /v1/voices/clone`（角色名检索）；
 - 音色转换 → `POST /convert`（multipart：`file` + `voice` + `pitch` + `indexRate` + `protect`）；
-- 语音识别 → `POST /v1/audio/transcriptions`（multipart：`file` + `language`）。
+- 语音识别 → `POST /v1/audio/transcriptions`（multipart：`file` + `language`）；
+- 接入 AI 宠物 → `GET /v1/pet/adapters`，展示可复制的配置与接口地址。
 
 静态服务只取 `Path(name).name`，不接受子目录和 `..`，避免路径穿越；HTML 不缓存，资源短缓存。
 
@@ -298,7 +343,29 @@ PCM 适合直接喂音频设备；需要字幕/口型时用 NDJSON。
 
 情绪强度 `emotion_strength ∈ [0, 1.5]` 会在「平静样式」和「情绪样式」之间线性插值；1.0 为完整情绪，0 为平静。
 
-`EMOTION_STYLES` 目前有 17 种情绪（joy/sad/soft/excited/shy/angry/surprise/fear/disgust/proud/confused/sleepy/tsundere/love/panic/cold/neutral），每种都定义语速、音量、停顿、音高四个参数；`GET /v1/emotions` 直接暴露这份表，页面和第三方客户端不必各维护一份。中文标记通过 `TAG_ALIASES` 归一到同一套 key。
+`EMOTION_STYLES` 目前有 17 种情绪，每种都定义语速、音量、停顿、音高四个参数：
+
+| 情绪 | 标签 | 语速 | 音量 | 停顿 | 音高（半音） |
+|---|---|---|---|---|---|
+| joy | 开心 | 1.03 | 1.03 | 0.95 | +0.45 |
+| sad | 低落 | 0.92 | 0.97 | 1.15 | -0.60 |
+| soft | 轻声 | 0.94 | 0.96 | 1.12 | -0.30 |
+| excited | 兴奋 | 1.06 | 1.05 | 0.90 | +0.80 |
+| shy | 害羞 | 0.95 | 0.98 | 1.08 | +0.25 |
+| angry | 生气 | 1.02 | 1.06 | 1.00 | +0.15 |
+| surprise | 惊讶 | 1.05 | 1.04 | 0.88 | +0.85 |
+| fear | 害怕 | 1.04 | 0.95 | 0.95 | +0.55 |
+| disgust | 嫌弃 | 0.98 | 1.01 | 1.02 | -0.25 |
+| proud | 得意 | 1.02 | 1.03 | 0.96 | +0.55 |
+| confused | 疑惑 | 0.96 | 1.00 | 1.10 | +0.30 |
+| sleepy | 困倦 | 0.88 | 0.93 | 1.30 | -0.55 |
+| tsundere | 傲娇 | 1.03 | 1.03 | 0.94 | +0.35 |
+| love | 心动 | 0.97 | 1.00 | 1.08 | +0.40 |
+| panic | 慌张 | 1.08 | 1.05 | 0.85 | +0.70 |
+| cold | 冷淡 | 0.99 | 0.98 | 1.06 | -0.15 |
+| neutral | 平静 | 1.00 | 1.00 | 1.00 | 0.00 |
+
+`GET /v1/emotions` 直接暴露这份表，页面和第三方客户端不必各维护一份。中文标记通过 `TAG_ALIASES` 归一到同一套 key。
 
 角色语气由 `speech.PERSONAS` 提供 11 种预设（xiaoxiao/companion/lively/calm/cool/cute/energetic/gentle/tsundere/narrator/sleepy），只覆盖 `SpeechConfig` 的韵律与采样字段，不改变后端选择。
 
@@ -317,6 +384,23 @@ PCM 适合直接喂音频设备；需要字幕/口型时用 NDJSON。
 - 任何一步缺少依赖都跳过，不影响主链路。
 - 压缩只做一次：`humanize` 开启时，`fx` 不再压缩。
 - 流式模式跳过整段 loudnorm，保留句级音量与裁静音，优先低延迟。
+
+| 预设 | 听感 | 主要处理 |
+|---|---|---|
+| off | 原声 | 不变 |
+| crisp | 清晰清脆 | 90Hz 高通、300Hz 削减、3.6kHz 存在感 |
+| cute | 可爱 | 轻升调 + 高频提亮 |
+| deep | 低沉 | 降调 + 低频收敛 |
+| chipmunk | 花栗鼠 | 大幅升调 |
+| robot | 机器人 | 环形调制 + 频带限制 |
+| radio | 电台 | 带通 + 轻失真 |
+| alien | 外星人 | 移频 + 金属感 |
+| whisper | 耳语 | 切低频 + 保留气声 + 轻混响 |
+| child | 童声 | +3.2 半音 + 齿音控制 |
+| ethereal | 空灵 | 轻升调 + 合唱 + 较多混响 |
+| elder | 长者 | 略降调 + 胸腔厚度 + 高频收敛 |
+
+`GET /v1/voice-changers` 返回预设与当前值；请求级 `voice_changer` 优先于音色档案，档案优先于全局配置。
 
 ## 10. 进程与端口
 
@@ -368,19 +452,22 @@ PCM 适合直接喂音频设备；需要字幕/口型时用 NDJSON。
 
 ## 12. 测试策略
 
+- 默认使用 mock 后端和临时数据目录，单元测试不依赖网络、模型权重和真实音频设备。
 - `tests/test_speech.py`：分句、停顿、韵律、口语填充、时间线。
-- `tests/test_emotion_chat.py`：情绪标记、强度插值、聊天感。
-- `tests/test_stream.py`：流式分句、NDJSON、PCM、快速起播。
-- `tests/test_voicefx.py`：变声器预设和 wav 有效性。
-- `tests/test_services.py`：VPet 设置补丁、服务状态。
-- `tests/test_http.py`：HTTP 路由、OpenAI 兼容、通用 `/tts`、Azure SSML、ElevenLabs 兼容、`/ui` 静态页、宠物接入清单。
+- `tests/test_emotion_chat.py`：17 种情绪、中文别名、副语言、强度插值、聊天感、自言自语。
+- `tests/test_stream.py`：流式分句、NDJSON、PCM、快速起播、Edge 音色。
+- `tests/test_voicefx.py`：12 种变声器预设和 wav 有效性。
+- `tests/test_services.py`：VPet 设置补丁、Trae 适配包、服务状态。
+- `tests/test_http.py`：HTTP 路由、OpenAI 兼容、通用 `/tts`、Azure SSML、ElevenLabs 兼容、`/ui` 静态页、宠物接入清单、情绪目录。
 - `tests/test_compat.py`：SSML、语速/音高/音量、格式别名。
-
-CI 使用 `windows-latest` + Python 3.12，安装运行依赖后执行：
+- `tests/test_docs.py`：必需文档存在、Markdown 内部链接、Mermaid/代码围栏完整性。
+- 当前共 110 项测试，全部通过。CI 使用 `windows-latest` + Python 3.12，安装运行依赖后执行：
 
 ```powershell
 python -m unittest discover -s tests -v
 ```
+
+真实 RVC 转换、SenseVoice 识别、参考音频克隆和浏览器验证记录见 [测试记录](TEST-REPORT.md)。
 
 ## 13. 安全与隐私
 

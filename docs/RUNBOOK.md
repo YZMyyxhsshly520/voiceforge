@@ -1,0 +1,193 @@
+# 运行说明
+
+本文是 Voiceforge 的安装、启动、验证和运维手册。命令默认在项目根目录（`voiceforge.json` 所在目录）执行，终端为 PowerShell。
+
+## 1. 环境要求
+
+| 项目 | 要求 | 说明 |
+|---|---|---|
+| 操作系统 | Windows 10/11、Linux、macOS | 文档命令以 Windows PowerShell 为例 |
+| Python | 3.10+ | 开发与验证使用 3.14 |
+| ffmpeg | 建议安装 | mp3/wav 转码、响度归一；缺失时部分润色会跳过 |
+| 网络 | 仅 Edge TTS 需要 | 本地引擎齐全时可完全离线 |
+| 可选引擎 | GPT-SoVITS、RVC、FunASR | 分别用于克隆、转换、语音识别 |
+
+检查 Python 与 ffmpeg：
+
+```powershell
+py -3.14 --version
+ffmpeg -version
+```
+
+## 2. 安装
+
+```powershell
+git clone https://github.com/YZMyyxhsshly520/voiceforge.git
+cd voiceforge
+
+py -3.14 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -U pip
+pip install -r requirements.txt
+```
+
+也可以按包安装，获得 `voiceforge` 命令：
+
+```powershell
+pip install -e .
+```
+
+只使用 Edge TTS 时，安装 `edge-tts` 即可；变声器与后处理需要 `pedalboard`、`numpy`。
+
+## 3. 启动与停止
+
+```powershell
+# 默认：监听 127.0.0.1:8765，并在后台尝试拉起 GPT-SoVITS / RVC / ASR
+voiceforge serve
+
+# 只启动 HTTP 服务，不拉起推理引擎
+voiceforge serve --no-engines
+
+# 指定地址、端口和访问 token
+voiceforge serve --host 0.0.0.0 --port 8765 --token my-secret
+```
+
+- 配置文件默认是当前目录的 `voiceforge.json`，不存在时自动生成。
+- 数据目录默认是当前目录下的 `data/`（音色档案在 `data/voices/`，临时文件在 `data/work/`）。
+- 停止服务：在终端按 `Ctrl+C`；后台进程可用 `voiceforge services stop` 结束本项目拉起的引擎。
+- 首次运行建议先执行 `voiceforge doctor` 和 `voiceforge init`。
+
+## 4. 启动后验证
+
+| 检查项 | 地址/命令 | 期望 |
+|---|---|---|
+| 健康检查 | `http://127.0.0.1:8765/health` | `ok: true`，返回后端链路和引擎状态 |
+| 声音调试台 | `http://127.0.0.1:8765/ui` | 五个标签页正常显示 |
+| 接口清单 | `http://127.0.0.1:8765/v1/pet/manifest` | 返回 TTS/STT/克隆/转换地址 |
+| 命令行自检 | `voiceforge doctor` | 打印引擎、ffmpeg、Edge、检索源状态 |
+| 单元测试 | `python -m unittest discover -s tests -v` | 全部通过（当前 110 项） |
+
+最小合成请求：
+
+```powershell
+curl.exe -X POST http://127.0.0.1:8765/v1/audio/speech `
+  -H "Content-Type: application/json" `
+  -d '{\"input\":\"[joy]你好呀\",\"voice\":\"桌宠助理-晓晓\",\"response_format\":\"wav\"}' `
+  --output hello.wav
+```
+
+响应头 `X-Voiceforge-Backend` 表示实际使用的后端；`mock` 说明所有真实引擎都不可用，返回的是提示音。
+
+## 5. 推理引擎
+
+| 引擎 | 默认端口 | 启动方式 | 用途 |
+|---|---|---|---|
+| GPT-SoVITS | 5000 | `voiceforge services start --name gptsovits` | 参考音频零样本合成 |
+| RVC | 9881 | `voiceforge services start --name rvc` | 音色转换 |
+| SenseVoice ASR | 9883 | `voiceforge asr enable --yes` | 语音识别 |
+
+常用命令：
+
+```powershell
+voiceforge services status
+voiceforge services start
+voiceforge services stop
+voiceforge asr status
+voiceforge asr enable --yes
+voiceforge asr disable
+```
+
+也可以直接调 HTTP：
+
+```powershell
+curl.exe -X POST http://127.0.0.1:8765/v1/engines/start `
+  -H "Content-Type: application/json" -d '{\"names\":[\"rvc\",\"asr\"],\"wait\":true}'
+```
+
+引擎缺失不影响服务启动：合成会按 `gptsovits → rvc → edge → mock` 依次降级，响应头 `X-Voiceforge-Note` 会写明原因。
+
+## 6. 声音调试台
+
+打开 `http://127.0.0.1:8765/ui`，五个功能区：
+
+1. **合成调试**：文本、音色、语气、情绪、语速、音高、音量、情绪强度、口语填充、变声器；试听后显示后端、情绪、分句和词级时间戳数量。
+2. **音色克隆**：上传 3–10 秒参考音频建档；有 RVC 权重时可同时上传 `.pth`/`.index`；也可以按角色名检索后建档。
+3. **音色转换**：上传源音频，选择带 RVC 权重的目标音色，调 pitch/索引占比/清辅音保护。
+4. **语音识别**：上传音频转文字，可一键送回合成调试。
+5. **接入 AI 宠物**：查看 Trae、VPet、通用桌宠的配置和接口地址，可一键复制。
+
+服务端设置 `server.token` 后，在页面顶部填入 token 即可；token 保存在浏览器 localStorage，不会写进 URL。
+
+## 7. 接入桌宠 / AI 宠物
+
+### Trae 宠物
+
+Trae 官方宠物暂未开放自定义 TTS 输出接口，按可用性从高到低：
+
+1. 宠物/插件能填 TTS 地址：BaseUrl `http://127.0.0.1:8765/v1`，ApiKey `voiceforge`，Voice 留空用默认音色。
+2. 由 TRAE Work + Skill / Hooks 驱动：在 Skill 里请求 `POST http://127.0.0.1:8765/v1/audio/speech`，把音频交给播放器。
+3. 语音输入：STT 地址 `http://127.0.0.1:8765/v1/audio/transcriptions`（需先启用 ASR）。
+
+配置样例见 `adapters/trae-pet.json`，也可以访问 `/v1/pet/adapters/trae` 让服务动态生成。
+
+### 其他桌宠
+
+```powershell
+# VPet：写入 VPetTTS 的 settings.json
+voiceforge install --plugin vpet --apply
+
+# 通用：填 OpenAI 兼容地址即可
+# BaseUrl = http://127.0.0.1:8765/v1
+```
+
+完整清单：`GET /v1/pet/adapters`（openai / trae / vpet / generic / coopanion）。
+
+## 8. 常用运维
+
+```powershell
+voiceforge voices                 # 列出音色
+voiceforge say "你好"             # 逐句流式试听
+voiceforge say "你好" -o out.wav  # 输出整段 wav
+voiceforge plan "你好？"          # 只预览分句/停顿/语速/情绪
+voiceforge changer                # 查看变声器
+voiceforge changer child          # 切换默认变声器
+voiceforge clone "角色名" --yes-rights
+voiceforge import --name 角色 --reference ref.wav --yes-rights
+voiceforge export 角色 -o role.zip
+```
+
+配置优先级：
+
+```text
+请求参数 > 音色档案 params > voiceforge.json > 代码默认值
+```
+
+日志与临时文件：
+
+- `data/work/server.log`：后台启动的 HTTP 服务日志。
+- `data/work/engine-logs/`：GPT-SoVITS / RVC / ASR 引擎日志。
+- `data/work/uploads/`：调试台上传的临时文件。
+
+## 9. 故障排查
+
+| 现象 | 排查 |
+|---|---|
+| 请求返回 503 | `voiceforge doctor`；确认对应引擎端口；Edge 需要联网 |
+| 全是提示音（backend=mock） | 看 `X-Voiceforge-Note`；先确认 `edge: true` 或本地引擎已启动 |
+| 页面打不开 | 确认服务已启动、端口未被占用、防火墙允许本机访问 |
+| 浏览器请求 401 | 服务端设了 token，在页面顶部填写，或请求加 `Authorization: Bearer <token>` |
+| 识别失败 | `voiceforge asr enable --yes`；首次会下载 SenseVoice 模型 |
+| 转换失败 | `voiceforge services start --name rvc`；确认目标音色有 `.pth` |
+| 切换变声器不生效 | 关闭桌宠的 TTS 缓存（VPet 用 `--apply` 会自动关闭） |
+| 声音发闷 | 使用 `crisp` 变声器；确认 ffmpeg 可用 |
+| 端口被占用 | `voiceforge serve --port 8766`，或结束占用进程 |
+
+## 10. 清理
+
+```powershell
+voiceforge services stop
+voiceforge asr disable
+voiceforge delete 角色名 --yes
+```
+
+删除音色只会删 `data/voices/<id>/`；模型、参考音频和生成音频均不进入 Git 仓库。

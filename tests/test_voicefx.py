@@ -36,7 +36,7 @@ class VoiceFxTest(unittest.TestCase):
         if not voicefx.available():
             self.skipTest("没有 pedalboard")
         source = audio.tone_wav_bytes(0.6, 24000)
-        for name in ("crisp", "cute", "deep", "robot", "radio"):
+        for name in ("crisp", "cute", "deep", "robot", "radio", "child", "ethereal", "elder"):
             changed, note = voicefx.apply(source, name)
             self.assertIsNotNone(changed, f"{name}: {note}")
             self.assertTrue(changed.startswith(b"RIFF"))
