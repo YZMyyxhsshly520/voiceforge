@@ -94,8 +94,8 @@ OK
 | 项 | 值 |
 |---|---|
 | 工作流 | `.github/workflows/tests.yml` |
-| 运行 | [48953806985](https://github.com/YZMyyxhsshly520/voiceforge/actions/runs/48953806985) |
-| 提交 | `be2218a` |
+| 运行 | [48962333322](https://github.com/YZMyyxhsshly520/voiceforge/actions/runs/48962333322) |
+| 提交 | `6880a56` |
 | 结果 | success |
 
 CI 安装 ffmpeg 与 `requirements.txt` 后执行 `python -m unittest discover -s tests -v`，不依赖模型权重和外部网络。
