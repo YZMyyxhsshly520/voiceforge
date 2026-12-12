@@ -848,6 +848,39 @@ function renderAdapters(payload) {
     summary.textContent = adapter.summary || '';
     card.appendChild(summary);
 
+    // 接入插件后用它一键开启语音输出：状态落盘在服务端，事件默认播放跟随该开关
+    const speech = adapter.speech || { enabled: false };
+    const speechRow = document.createElement('div');
+    speechRow.className = 'row-actions';
+    const toggle = document.createElement('button');
+    toggle.type = 'button';
+    toggle.className = speech.enabled ? 'ghost active' : 'ghost';
+    toggle.textContent = speech.enabled ? '语音输出已开启（点击关闭）' : '开启语音输出';
+    toggle.addEventListener('click', async () => {
+      toggle.disabled = true;
+      try {
+        const data = await (await api('/v1/pet/speech', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ adapter: adapter.id, enabled: !speech.enabled }),
+        })).json();
+        speech.enabled = data.enabled;
+        toggle.className = data.enabled ? 'ghost active' : 'ghost';
+        toggle.textContent = data.enabled ? '语音输出已开启（点击关闭）' : '开启语音输出';
+        if (data.enabled) {
+          toast(`已开启 ${adapter.name} 的语音输出${data.played ? '，示例语音已播放' : ''}`);
+        } else {
+          toast(`已关闭 ${adapter.name} 的语音输出`);
+        }
+      } catch (error) {
+        toast(error.message);
+      } finally {
+        toggle.disabled = false;
+      }
+    });
+    speechRow.appendChild(toggle);
+    card.appendChild(speechRow);
+
     const config = document.createElement('pre');
     config.className = 'code';
     config.textContent = JSON.stringify(adapter.config, null, 2);

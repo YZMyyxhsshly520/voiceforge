@@ -27,9 +27,10 @@
 | R16 | 完善架构图、README、运行说明、需求对照、测试记录 | `docs/ARCHITECTURE.md`、`docs/RUNBOOK.md`、`docs/REQUIREMENTS.md`、`docs/TEST-REPORT.md`、`README.md` | 文档链接检查 + 全量测试 | ✅ |
 | R17 | 接口适用于 CC Switch 中所有/大部分 AI 的宠物形态 | `petbridge.py` 通用事件桥；`/v1/pet/hook/{tool}`、`/v1/pet/event`、`/v1/pet/tools`；20 个工具矩阵 | `tests/test_petbridge.py`、`tests/test_http.py`、真实 Hook 请求 | ✅ |
 | R18 | 调试页提供音色克隆与情绪参数的可视化配置 | 克隆拖拽区/波形/角色预设/RVC 开关/结果卡；情绪四滑块 + 单独试听 + `emotion_params` 后端支持 | 浏览器实测、`test_emotion_params_override_prosody`、`test_plan_accepts_emotion_params` | ✅ |
-| R19 | ASR 随主服务自动启动，并写入程序默认行为 | `AsrConfig.auto_start`；`AppConfig.__post_init__` 同步 `engines["asr"]`；`cli._autostart_engines` 每引擎独立线程启动 | `tests/test_asr_presets.py::AsrAutoStartTest`、重启服务后 `/health` 显示 `engines.asr.state=running`、`asr.reachable=true` | ✅ |
-| R20 | 克隆页简化：放入音频即自动配置可复用的 RVC 权重 | `GET /v1/voices/match` 匹配已有档案；上传带 `reuse=<id>` 时服务端复制 `.pth`/`.index`；名称留空用文件名；手动权重收进「高级选项」 | `tests/test_http.py::test_voice_match_and_reuse_rvc`、浏览器实测 | ✅ |
-| R21 | 音色转换支持直接走参考音频克隆 | `/convert` 无 RVC 权重时 `_reference_convert`：ASR 转写 → 用参考音色合成；RVC 不可用也回退；响应头 `X-Voiceforge-Convert-Mode` / `X-Voiceforge-Transcript` | `tests/test_http.py::test_convert_reference_voice_uses_asr`、真实 `/convert` 返回 `reference` 模式（识别文本正确） | ✅ |
+| R19 | ASR 随主服务自动启动，并写入程序默认行为 | `AsrConfig.auto_start`；`AppConfig.__post_init__` 同步 `engines["asr"]`；`cli._autostart_engines` 每引擎独立线程启动 | `tests/test_clone_recorder.py::AsrAutoStartTest`、重启服务后 `/health` 显示 `engines.asr.state=running`、`asr.reachable=true` | ✅ |
+| R20 | 克隆页简化：放入音频即自动配置可复用的 RVC 权重 | `GET /v1/voices/match` 匹配已有档案；上传带 `reuse=<id>` 时服务端复制 `.pth`/`.index`；名称留空用文件名；手动权重收进「高级选项」 | `tests/test_clone_recorder.py`（真实录音上传、匹配、复用 `.pth`+`.index`）、`test_voice_match_and_reuse_rvc`、浏览器实测 | ✅ |
+| R21 | 音色转换支持直接走参考音频克隆 | `/convert` 无 RVC 权重时 `_reference_convert`：ASR 转写 → 用参考音色合成；RVC 不可用也回退；响应头 `X-Voiceforge-Convert-Mode` / `X-Voiceforge-Transcript` | `tests/test_clone_recorder.py::test_recorder_convert_falls_back_to_reference`、真实录音 `/convert` 返回 `reference` 模式、ASR 识别成功 | ✅ |
+| R22 | 桌宠 / AI 宠物接入插件后可一键开启语音输出 | 接入卡片「开启语音输出」按钮；`GET/POST /v1/pet/speech` 落盘 `data/pet_speech.json`；开启后 `/v1/pet/event` 默认播放，切换时立即试播 | `tests/test_http.py::test_pet_speech_toggle`、浏览器实测 | ✅ |
 
 > R19 说明：ASR 的启用开关是 `asr.enabled`，写入配置后 `voiceforge serve` 会自动拉起；`auto_start=false` 时只允许手动启动。RVC 权重无法从一段音频即时训练，R20 的“自动配置”是自动匹配并复用已有权重，未命中则建参考音频档案，由 R21 负责转换。
 
@@ -65,9 +66,9 @@
 | 项 | 目标 | 现状 |
 |---|---|---|
 | 延迟 | 首句尽快起播 | 逐句合成 + `fast_start` 首句逗号切分；NDJSON 逐句返回 |
-| 可用性 | 单个引擎故障不阻断整条链路 | `gptsovits → rvc → edge → mock` 自动降级，`X-Voiceforge-Note` 说明原因 |
+| 可用性 | 单个引擎故障不阻断整条链路 | `gptsovits → edge → mock` 自动降级，`X-Voiceforge-Note` 说明原因；RVC 可选加入链路 |
 | 本地性 | 默认只监听本机 | 默认 `127.0.0.1:8765`；局域网访问可配 token |
 | 安全 | 写操作可控 | `server.token` 开启后写请求校验 Bearer token |
 | 可维护性 | 模块边界清晰 | `server / compat / engine / emotion / speech / voicefx / pets / web` 分层 |
-| 可测试性 | 不依赖模型即可测 | mock 后端 + 临时数据目录，125 项测试无网络/权重依赖 |
+| 可测试性 | 不依赖模型即可测 | mock 后端 + 临时数据目录，136 项测试无网络/权重依赖 |
 | 引擎启动 | 主服务一个命令拉起全部本地引擎 | `voiceforge serve` 按 `engine.enabled/autostart` 并发拉起，ASR 不被 GPT-SoVITS 阻塞 |

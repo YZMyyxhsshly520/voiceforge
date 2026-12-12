@@ -48,7 +48,8 @@ class EngineConfig:
 class BackendConfig:
     """推理后端。chain 是尝试顺序，前一个不可用才退到下一个。"""
 
-    chain: list[str] = field(default_factory=lambda: ["gptsovits", "rvc", "mock"])
+    # 默认不含 rvc：RVC 需要外部进程和显卡，作为可选卖点按需加回（gptsovits → rvc → edge → mock）
+    chain: list[str] = field(default_factory=lambda: ["gptsovits", "edge", "mock"])
     # my-neuro 的 GPT-SoVITS-Bundle 默认在 5000；官方 api_v2.py 也是 9880/5000 这种
     gptsovits_url: str = "http://127.0.0.1:5000"
     # v1 = my-neuro 那套 api.py（启动参数带 -s/-dr），v2 = 官方 api_v2.py

@@ -68,7 +68,7 @@ voiceforge serve --host 0.0.0.0 --port 8765 --token my-secret
 | 接口清单 | `http://127.0.0.1:8765/v1/pet/manifest` | 返回 TTS/STT/克隆/转换地址 |
 | 工具矩阵 | `http://127.0.0.1:8765/v1/pet/tools` | 16 个 CC Switch 工具 + 常见桌宠的接入方式 |
 | 命令行自检 | `voiceforge doctor` | 打印引擎、ffmpeg、Edge、检索源状态 |
-| 单元测试 | `python -m unittest discover -s tests -v` | 全部通过（当前 125 项） |
+| 单元测试 | `python -m unittest discover -s tests -v` | 全部通过（当前 136 项） |
 
 最小合成请求：
 
@@ -107,7 +107,7 @@ curl.exe -X POST http://127.0.0.1:8765/v1/engines/start `
   -H "Content-Type: application/json" -d '{\"names\":[\"rvc\",\"asr\"],\"wait\":true}'
 ```
 
-引擎缺失不影响服务启动：合成会按 `gptsovits → rvc → edge → mock` 依次降级，响应头 `X-Voiceforge-Note` 会写明原因。
+引擎缺失不影响服务启动：合成会按 `gptsovits → edge → mock` 依次降级，响应头 `X-Voiceforge-Note` 会写明原因。RVC 默认不参与合成链，需要时把 `rvc` 加进 `backend.chain`。
 
 ## 6. 声音调试台
 

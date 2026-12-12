@@ -73,6 +73,7 @@ HELP = {
         "GET /v1/pet/tools": "CC Switch 16 个 AI 工具 + 常见桌宠的接入矩阵",
         "POST /v1/pet/event": "通用宠物事件：{tool,event,text,voice,play}，返回台词与音频元数据",
         "POST /v1/pet/hook/{tool}": "Hook/notify 入口：接受原始事件 JSON，自动选台词并播放",
+        "GET/POST /v1/pet/speech": "接入方式的语音输出开关：GET 查状态，POST {adapter, enabled} 切换并试播",
         "GET /v1/engines": "GPT-SoVITS / RVC 进程状态",
         "POST /v1/engines/start": "拉起 GPT-SoVITS(5000) 与 RVC(9881)：{names?,wait?}",
         "POST /v1/engines/stop": "结束本项目拉起的引擎进程",
@@ -402,6 +403,9 @@ def make_handler(app: App):
             if seg == ["v1", "pet", "event"] and method in ("GET", "POST"):
                 self._pet_event(query)
                 return
+            if seg == ["v1", "pet", "speech"] and method in ("GET", "POST"):
+                self._pet_speech()
+                return
             if len(seg) == 4 and seg[:3] == ["v1", "pet", "hook"] and method in ("GET", "POST"):
                 self._pet_hook(seg[3], query)
                 return
@@ -531,16 +535,26 @@ def make_handler(app: App):
             body = self._body_params() if self.command == "POST" else {}
             if not isinstance(body, dict):
                 body = {}
+            # /v1/pet/event 的 tool 主要放在 body 里；hook 走 URL，不受影响
+            body_tool = str(body.get("tool") or "").strip()
+            if body_tool and tool == "generic":
+                tool = body_tool
             event = str(body.get("event") or self._q(query, "event") or "")
             text = str(body.get("text") or self._q(query, "text") or "")
             voice = str(body.get("voice") or self._q(query, "voice") or "")
             composed = petbridge.compose(tool, body, event=event, text=text, voice=voice)
 
             speak_raw = body.get("speak", self._q(query, "speak", "1"))
-            play_raw = body.get("play", self._q(query, "play", "1" if default_play else "0"))
+            play_raw = body.get("play")
+            if play_raw is None:
+                play_raw = self._q(query, "play", "")
+            if str(play_raw or "").strip() == "":
+                # 没显式指定 play 时跟随接入方式的「语音输出」开关
+                play = default_play or pets.speech_enabled(app.cfg, pets.speech_owner(composed["tool"]))
+            else:
+                play = self._flag(play_raw)
             audio_raw = body.get("audio", self._q(query, "audio", "0"))
             speak = self._flag(speak_raw)
-            play = self._flag(play_raw)
             want_audio = self._flag(audio_raw)
 
             result_payload = {
@@ -584,6 +598,47 @@ def make_handler(app: App):
             payload = self._pet_payload(tool, query, default_play=True)
             # Hook 输出保持克制：不返回 decision，避免阻塞或改写工具行为
             payload["hook"] = tool
+            self._json(payload)
+
+        def _pet_speech(self) -> None:
+            """接入方式的「开启语音输出」开关：切换后立即试播一句，确认插件能出声。"""
+            base = self._base_url()
+            ids = [item["id"] for item in pets.adapters(app.cfg, base, app.resolve_voice(None).id)]
+            if self.command != "POST":
+                self._json(
+                    {
+                        "data": pets.speech_switches(app.cfg),
+                        "adapters": ids,
+                        "toggle_url": base + "/v1/pet/speech",
+                    }
+                )
+                return
+            body = self._body_params()
+            adapter = str(body.get("adapter") or "").strip().lower()
+            if adapter not in ids:
+                raise VoiceError(f"找不到接入方式：{adapter or '（空）'}，可选：{', '.join(ids)}")
+            enabled = self._flag(body.get("enabled", True))
+            payload = {
+                "ok": True,
+                "adapter": adapter,
+                "enabled": enabled,
+                "switches": pets.set_speech(app.cfg, adapter, enabled),
+                "toggle_url": base + "/v1/pet/speech",
+            }
+            if enabled and self._flag(body.get("preview", True)):
+                text = str(body.get("text") or pets.DEFAULT_SPEECH_TEXT)
+                voice = str(body.get("voice") or "") or None
+                data, fmt, result, profile = app.speak(text, voice, "wav", None, {})
+                payload.update(
+                    {
+                        "text": text,
+                        "voice": profile.id,
+                        "backend": result.backend,
+                        "format": fmt,
+                        "bytes": len(data),
+                        "played": petbridge.play_bytes(data, fmt),
+                    }
+                )
             self._json(payload)
 
         # ---------- 语音识别（ASR 代理） ----------
@@ -1160,7 +1215,7 @@ def make_handler(app: App):
                 source = app.store.find(reuse)
                 if source is None:
                     raise VoiceError(f"找不到可复用的音色：{reuse}")
-                for key, attr in (("model_pth", "model"), ("index", "index")):
+                for key, attr in (("model_pth", "model"), ("model_index", "index")):
                     if getattr(spec, attr):
                         continue
                     src = source.file_path(key)

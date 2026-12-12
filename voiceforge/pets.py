@@ -12,6 +12,9 @@ Trae 的桌面宠物（悬浮球、TRAE Pets）目前没有公开的「自定义
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
 from . import __version__
 from .config import AppConfig
 
@@ -41,6 +44,60 @@ def _fill(base: str) -> dict:
     for key, item in ENDPOINT_TABLE.items():
         items[key] = {**item, "url": base + item["path"]}
     return items
+
+
+# 「开启语音输出」开关：按接入方式落盘在 data/pet_speech.json，重启后保持
+SPEECH_FILE = "pet_speech.json"
+DEFAULT_SPEECH_TEXT = "你好，语音输出已经打开啦。"
+
+# hook 里的工具名 → 接入方式 id；没显式传 play 时，事件是否出声跟随该开关
+CC_SWITCH_TOOLS = frozenset(
+    {
+        "claude-code", "codex", "claude-desktop", "gemini-cli", "grok-build", "opencode",
+        "openclaw", "hermes-agent", "pi", "minimax-code", "kimi-code", "deepseek-harness",
+        "oh-my-pi", "workbuddy", "antigravity", "github-copilot-cli",
+    }
+)
+
+
+def speech_owner(tool: str) -> str:
+    """把事件里的工具名归到某个接入方式，开关按接入方式统一生效。"""
+    key = str(tool or "").strip().lower()
+    if key == "trae":
+        return "trae"
+    if key == "vpet":
+        return "vpet"
+    if key == "coopanion":
+        return "coopanion"
+    if key in ("openai", "airi", "my-neuro", "sillytavern"):
+        return "openai"
+    if key in CC_SWITCH_TOOLS:
+        return "cc-switch"
+    return "generic"
+
+
+def speech_switches(cfg: AppConfig) -> dict[str, bool]:
+    path = Path(cfg.data_dir).expanduser() / SPEECH_FILE
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    if not isinstance(raw, dict):
+        return {}
+    return {str(key): bool(value) for key, value in raw.items()}
+
+
+def speech_enabled(cfg: AppConfig, adapter: str) -> bool:
+    return bool(speech_switches(cfg).get(adapter, False))
+
+
+def set_speech(cfg: AppConfig, adapter: str, enabled: bool) -> dict[str, bool]:
+    switches = speech_switches(cfg)
+    switches[str(adapter)] = bool(enabled)
+    path = Path(cfg.data_dir).expanduser() / SPEECH_FILE
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(switches, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    return switches
 
 
 def _tts_body(voice: str) -> dict:
@@ -180,7 +237,7 @@ def adapters(cfg: AppConfig, base: str, default_voice: str = "") -> list[dict]:
         "voice": default_voice,
         "response_format": "wav",
     }
-    return [
+    items = [
         {
             "id": "openai",
             "name": "通用 OpenAI 兼容",
@@ -314,6 +371,15 @@ def adapters(cfg: AppConfig, base: str, default_voice: str = "") -> list[dict]:
             "endpoints": endpoints,
         },
     ]
+    # 每个接入方式都带「开启语音输出」开关与试播文案，UI 和插件读同一个状态
+    switches = speech_switches(cfg)
+    for item in items:
+        item["speech"] = {
+            "enabled": bool(switches.get(item["id"], False)),
+            "toggle_url": base + "/v1/pet/speech",
+            "preview_text": DEFAULT_SPEECH_TEXT,
+        }
+    return items
 
 
 def manifest(cfg: AppConfig, base: str, default_voice: str = "", voices: list[str] | None = None) -> dict:
@@ -343,6 +409,11 @@ def manifest(cfg: AppConfig, base: str, default_voice: str = "", voices: list[st
             "pet_tools": endpoints["pet_tools"],
         },
         "pet_tools": base + "/v1/pet/tools",
+        "speech_output": {
+            "toggle_url": base + "/v1/pet/speech",
+            "enabled": sorted(key for key, value in speech_switches(cfg).items() if value),
+            "note": "GET 查开关，POST {adapter, enabled} 切换；开启后 /v1/pet/event 默认播放",
+        },
         "headers": {
             "backend": "X-Voiceforge-Backend",
             "emotion": "X-Voiceforge-Emotion",

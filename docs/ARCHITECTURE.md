@@ -206,7 +206,7 @@ sequenceDiagram
 默认链路：
 
 ```text
-gptsovits → rvc → edge → mock
+gptsovits → edge → mock
 ```
 
 选择规则：
@@ -215,6 +215,8 @@ gptsovits → rvc → edge → mock
 2. 否则按 `voiceforge.json` 的 `backend.chain` 顺序尝试。
 3. 端口不可达、模型缺失、请求超时都视为该后端不可用，继续下一个。
 4. 全部失败时返回 `503`，响应体包含每个后端的失败原因。
+
+RVC 默认不参与合成链：它依赖外部常驻进程和显卡，属于可选增强。把 `rvc` 加进 `backend.chain`（例如 `gptsovits → rvc → edge → mock`）即启用，带 `.pth` 权重的音色会走「底声 → RVC 换声」，`/convert` 也保持 RVC 优先。
 
 `edge` 是唯一需要联网的后端；不希望联网时把 `edge` 从链路移除即可。
 
@@ -254,7 +256,11 @@ GET /v1/pet/adapters/{id} → 单个接入方式（trae / cc-switch / openai / v
 GET /v1/pet/tools      → CC Switch 16 个工具 + 常见桌宠的接入矩阵
 POST /v1/pet/event     → 标准事件：tool/event/text/voice/speak/play/audio
 POST /v1/pet/hook/{tool} → 原始 Hook JSON，自动识别事件并播放
+GET /v1/pet/speech     → 各接入方式的语音输出开关状态
+POST /v1/pet/speech    → 切换 {adapter, enabled}，开启时立即试播一句
 ```
+
+「开启语音输出」开关按接入方式落盘在 `data/pet_speech.json`，重启后保持。开启后 `/v1/pet/event` 未显式传 `play` 时默认播放；hook 里的工具名通过 `speech_owner()` 归到 `trae / vpet / coopanion / openai / cc-switch / generic` 之一，共用同一个开关。
 
 地址统一由 `_base_url()` 根据请求的 `Host` 生成，所以 `127.0.0.1`、内网 IP、反向代理域名复制出来都能直接用。
 
@@ -281,7 +287,7 @@ Trae 宠物没有公开的自定义 TTS 输出接口，适配器按三条路给�
 - 音色克隆 → `POST /v1/voices/import/upload`（参考音频，可选 `.pth`/`.index`）与 `POST /v1/voices/clone`（角色名检索）；页面默认只保留拖拽区 + 可选名称，音频放入后自动用文件名补名称，并用 `GET /v1/voices/match` 提示可复用的 RVC 权重；角色预设、参考文本、手动上传权重收进「高级选项」；
 - 音色转换 → `POST /convert`（multipart：`file` + `voice` + `pitch` + `indexRate` + `protect`）；有 RVC 权重直接换声，只有参考音频时自动转写后用参考音色重新合成，响应头 `X-Voiceforge-Convert-Mode` 标明实际模式；
 - 语音识别 → `POST /v1/audio/transcriptions`（multipart：`file` + `language`）；
-- 接入 AI 宠物 → `GET /v1/pet/adapters`，展示可复制的配置与接口地址。
+- 接入 AI 宠物 → `GET /v1/pet/adapters`，展示可复制的配置与接口地址；每张卡片带「开启语音输出」按键，点击后用 `POST /v1/pet/speech` 切换状态并试播一句。
 
 静态服务只取 `Path(name).name`，不接受子目录和 `..`，避免路径穿越；HTML/JS/CSS 全部 `no-cache`，改完刷新即生效。
 
@@ -527,8 +533,9 @@ PCM 适合直接喂音频设备；需要字幕/口型时用 NDJSON。
 - `tests/test_http.py`：HTTP 路由、OpenAI 兼容、通用 `/tts`、Azure SSML、ElevenLabs 兼容、参考音色转换、音色匹配与权重复用、`/ui` 静态页、宠物接入清单、情绪目录。
 - `tests/test_compat.py`：SSML、语速/音高/音量、格式别名。
 - `tests/test_petbridge.py`：Hook 载荷归一、Claude transcript 兜底、台词截断、工具 id。
+- `tests/test_clone_recorder.py`：真实录音（m4a）的参考音频校验、名称留空推导、`/v1/voices/match` 匹配、RVC 权重复用、参考音色转换，以及 ASR 自启并发行为。
 - `tests/test_docs.py`：必需文档存在、Markdown 内部链接、Mermaid/代码围栏完整性。
-- 当前共 125 项测试，全部通过。CI 使用 `windows-latest` + Python 3.12，安装运行依赖后执行：
+- 当前共 136 项测试，全部通过。CI 使用 `windows-latest` + Python 3.12，安装运行依赖后执行：
 
 ```powershell
 python -m unittest discover -s tests -v

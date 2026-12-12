@@ -10,7 +10,7 @@
 
 - **一个端口接所有桌宠**：OpenAI、GPT-SoVITS、Azure SSML、ElevenLabs、通用 `/tts` 共用 `8765`。
 - **本地优先**：克隆/转换/识别都在本机完成；Edge TTS 只作为没有本地引擎时的拟人兜底。
-- **渐进降级**：`GPT-SoVITS → RVC → Edge → mock`，任一引擎故障都不会让请求空响。
+- **渐进降级**：`GPT-SoVITS → Edge → mock`，任一引擎故障都不会让请求空响；RVC 作为可选增强，加入 `backend.chain` 即启用。
 - **可视化调声**：打开 `/ui` 就能试听、克隆音色、做 RVC 转换和语音识别，不用另起前端。
 
 ## 功能一览
@@ -28,7 +28,7 @@
 | 音色克隆/转换 | 参考音频零样本建档，自动匹配已有 RVC 权重；`/convert` 有 RVC 用 RVC，没有则走「识别 → 参考音色合成」 |
 | 语音识别 | `/v1/audio/transcriptions` 代理本地 SenseVoice；启用后随主服务自动启动 |
 | 自言自语 | 12 类事件的内置台词，可直接合成 |
-| AI 宠物接入 | `/v1/pet/manifest`、`/v1/pet/adapters`，含 Trae 专用方案 |
+| AI 宠物接入 | `/v1/pet/manifest`、`/v1/pet/adapters`，含 Trae 专用方案；接入后卡片带「开启语音输出」按键 |
 | 通用宠物事件桥 | `/v1/pet/hook/{tool}`、`/v1/pet/event`，覆盖 CC Switch 管理的 16 个 AI 工具与常见桌宠 |
 | 声音调试台 | `/ui` 同源页面：试听、克隆、转换、识别、接入指引 |
 
@@ -125,7 +125,7 @@ voiceforge serve --no-engines
 python -m unittest discover -s tests -v
 ```
 
-当前 125 项测试，默认使用 mock 后端，不依赖模型权重和外部网络。
+当前 136 项测试，默认使用 mock 后端，不依赖模型权重和外部网络。
 
 完整的安装、引擎管理、调试台操作和故障排查见 [docs/RUNBOOK.md](docs/RUNBOOK.md)。
 
@@ -166,6 +166,8 @@ python -m unittest discover -s tests -v
 | GET | `/v1/edge-voices` | 14 个 Edge 中文音色 |
 | GET | `/v1/pet/manifest` | AI 宠物接入清单 |
 | GET | `/v1/pet/adapters` | 各宠物/协议接入方式 |
+| GET | `/v1/pet/speech` | 各接入方式的语音输出开关状态 |
+| POST | `/v1/pet/speech` | 开启/关闭某接入方式的语音输出，开启时立即试播 |
 | GET | `/v1/pet/tools` | CC Switch 16 个 AI 工具 + 常见桌宠的接入矩阵 |
 | POST | `/v1/pet/event` | 通用宠物事件：台词 + 可选音频 |
 | POST | `/v1/pet/hook/{tool}` | Hook/notify 入口，接受原始事件 JSON 并播放 |
@@ -223,7 +225,7 @@ CC Switch 本身是供应商切换器，没有统一宠物 API；它管理的 16
 {
   "server": {"host": "127.0.0.1", "port": 8765, "token": ""},
   "backend": {
-    "chain": ["gptsovits", "rvc", "edge", "mock"],
+    "chain": ["gptsovits", "edge", "mock"],
     "gptsovits_url": "http://127.0.0.1:5000",
     "rvc_url": "http://127.0.0.1:9881"
   },
@@ -274,7 +276,7 @@ voiceforge/
   services.py        推理引擎进程管理
   asr.py             语音识别代理
   cli.py             命令行
-tests/               单元测试、HTTP 测试与文档检查（125 项）
+tests/               单元测试、HTTP 测试与文档检查（136 项）；tests/fixtures 放真实录音样例
 adapters/            AIRI / my-neuro / Coopanion / Trae 接入示例
 docs/                架构、运行说明、需求对照、测试记录、宠物接入
 data/install/        插件安装模板（模型与生成音频不入库）

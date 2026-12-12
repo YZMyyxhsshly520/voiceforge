@@ -8,7 +8,6 @@
   "backend": {
     "chain": [
       "gptsovits",
-      "rvc",
       "edge",
       "mock"
     ],

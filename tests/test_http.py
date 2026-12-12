@@ -23,6 +23,8 @@ class HttpTest(unittest.TestCase):
         self.cfg = AppConfig(data_dir=str(self.root / "data"))
         self.cfg.backend.gptsovits_url = "http://127.0.0.1:1"
         self.cfg.backend.rvc_url = "http://127.0.0.1:1"
+        # 默认链路含联网的 Edge；这里只跑本地 mock，避免测试依赖外网
+        self.cfg.backend.chain = ["mock"]
         self.httpd = serve(self.cfg, host="127.0.0.1", port=0)
         self.port = self.httpd.server_address[1]
         self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
@@ -190,6 +192,39 @@ class HttpTest(unittest.TestCase):
         status, _headers, data = self.request("GET", "/v1/pet/hook/opencode?event=error&play=0")
         self.assertEqual(status, 200)
         self.assertEqual(json.loads(data)["event"], "error")
+
+    def test_pet_speech_toggle(self) -> None:
+        """接入插件后一键开启语音输出：切换即试播，事件默认播放跟随开关。"""
+        status, _headers, data = self.request("GET", "/v1/pet/speech")
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(data)["data"], {})
+
+        with mock.patch("voiceforge.server.petbridge.play_bytes", return_value=True) as play:
+            status, _headers, data = self.request(
+                "POST", "/v1/pet/speech", {"adapter": "vpet", "enabled": True}
+            )
+            self.assertEqual(status, 200, data)
+            payload = json.loads(data)
+            self.assertTrue(payload["enabled"])
+            self.assertTrue(payload["played"])
+            self.assertGreater(payload["bytes"], 0)
+            play.assert_called_once()
+
+            # 没显式传 play 的事件也跟着开关出声
+            status, _headers, data = self.request(
+                "POST", "/v1/pet/event", {"tool": "vpet", "event": "done"}
+            )
+            self.assertEqual(status, 200)
+            self.assertTrue(json.loads(data)["played"])
+
+        status, _headers, data = self.request("GET", "/v1/pet/adapters")
+        vpet = next(item for item in json.loads(data)["data"] if item["id"] == "vpet")
+        self.assertTrue(vpet["speech"]["enabled"])
+
+        status, _headers, _data = self.request(
+            "POST", "/v1/pet/speech", {"adapter": "no-such", "enabled": True}
+        )
+        self.assertEqual(status, 404)
 
     def test_compat_tts_get(self) -> None:
         text = urllib.parse.quote("你好呀")

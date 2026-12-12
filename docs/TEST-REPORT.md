@@ -1,7 +1,7 @@
 # 测试记录
 
 记录时间：2026-12-12（Asia/Shanghai）
-测试对象：ASR 随主服务自动启动、克隆页简化与 RVC 权重自动复用、音色转换的参考音频模式
+测试对象：ASR 随主服务自动启动、克隆页简化与 RVC 权重自动复用、音色转换的参考音频模式（含真实录音 m4a）
 
 ## 1. 测试环境
 
@@ -12,7 +12,7 @@
 | CI 环境 | GitHub Actions `windows-latest` + Python 3.12 |
 | 音频依赖 | ffmpeg 可用、pedalboard 可用 |
 | 本地引擎 | GPT-SoVITS（5000）、RVC（9881）、SenseVoice ASR（9883） |
-| 测试数据 | 临时数据目录 + mock 后端；E2E 使用 `data/voices` 与 `data/work` 现有样例 |
+| 测试数据 | 临时数据目录 + mock 后端；E2E 使用 `data/voices` 与 `data/work` 现有样例；真实录音 `tests/fixtures/recorder.m4a`（1,185,787 字节，系统录音机导出） |
 
 ## 2. 自动化测试
 
@@ -25,7 +25,7 @@ python -m unittest discover -s tests -v
 本次结果：
 
 ```text
-Ran 125 tests in 41.737s
+Ran 136 tests in 45.782s
 
 OK
 ```
@@ -44,8 +44,9 @@ OK
 | `tests/test_voicefx.py` | 7 | 12 种变声器列表、wav 有效性、档案/请求参数优先级 | 通过 |
 | `tests/test_compat.py` | 5 | SSML、语速/音高/音量、格式别名 | 通过 |
 | `tests/test_petbridge.py` | 7 | Hook 事件归一、Claude transcript 兜底、通知正文、台词截断、工具 id | 通过 |
+| `tests/test_clone_recorder.py` | 11 | 真实录音 m4a 校验、名称留空推导、文件名匹配、RVC 权重 `.pth`+`.index` 复用、参考音色转换、ASR 自启并发与失败隔离 | 通过 |
 | `tests/test_docs.py` | 4 | 必需文档存在、Markdown 内部链接、README 文档索引、Mermaid/代码围栏 | 通过 |
-| **合计** | **125** | | **全部通过** |
+| **合计** | **136** | | **全部通过** |
 
 ## 3. 真实接口验证（本地服务 8765）
 
@@ -53,7 +54,7 @@ OK
 
 | 编号 | 场景 | 请求 | 实际结果 | 结论 |
 |---|---|---|---|---|
-| E1 | 健康检查 | `GET /health` | 200；音色 5 个；链路 `gptsovits → rvc → edge → mock`；RVC/ASR 为 `running` | 通过 |
+| E1 | 健康检查 | `GET /health` | 200；音色 5 个；链路 `gptsovits → edge → mock`（RVC 按需加入）；RVC/ASR 为 `running` | 通过 |
 | E2 | 情绪目录 | `GET /v1/emotions` | 200；17 种情绪；`default=neutral` | 通过 |
 | E3 | 语气目录 | `GET /v1/personas` | 200；11 种预设 | 通过 |
 | E4 | Edge 音色 | `GET /v1/edge-voices` | 200；14 个中文音色 | 通过 |
@@ -73,6 +74,10 @@ OK
 | E18 | ASR 随主服务启动 | 不带 `--no-engines` 直接 `voiceforge serve`，启动后查 `GET /health` | `engines.asr.state=running`、`asr.reachable=true`；启动日志中 ASR 在 GPT-SoVITS 仍在 `starting` 时已 `running`（每引擎独立线程） | 通过 |
 | E19 | 参考音色转换 | `POST /convert`，源音频为 Edge 合成 wav，目标音色「桌宠助理-慧慧」（只有参考音频） | 200；201,238 字节 wav；`X-Voiceforge-Convert-Mode: reference`；`X-Voiceforge-Transcript` 解码为「今天天气真好，我们出去走走吧。😊」；`X-Voiceforge-Backend: edge` | 通过 |
 | E20 | 音色匹配 | `GET /v1/voices/match?q=初音未来.wav` | 200；命中「初音未来」，`score=1.0`、`has_rvc=true`、`ready=true` | 通过 |
+| E21 | 真实录音识别 | `POST /v1/audio/transcriptions`，`tests/fixtures/recorder.m4a`，`language=zh` | 200；返回「呃，你好你好…你好。😔」；说明 m4a 可直接送 ASR | 通过 |
+| E22 | 真实录音克隆 | `POST /v1/voices/import/upload`，`reference=recorder.m4a`，`consent=true` | 201；`kind=reference`、`files.ref_audio=ref.m4a`、`ready=true`；录音可直接建档 | 通过 |
+| E23 | 真实录音参考转换 | `POST /convert`，`file=recorder.m4a`，`voice=录音机测试音色`（只有参考音频） | 200；1,211,056 字节 wav；`X-Voiceforge-Convert-Mode: reference`、`X-Voiceforge-Backend: edge` | 通过 |
+| E24 | 清理测试档案 | `DELETE /v1/voices/录音机测试音色` | 200；`deleted` 返回档案名 | 通过 |
 
 ## 4. 浏览器验证
 
@@ -127,4 +132,8 @@ voiceforge say "[傲娇]才不是特意等你呢。[hmph]" --persona cute --emot
 
 # 5. 宠物 Hook（不播放）
 '{"hook_event_name":"Stop"}' | voiceforge hook claude-code --no-play
+
+# 6. 真实录音端到端（需 ASR 在线）
+python -m unittest tests.test_clone_recorder -v
+curl.exe -X POST http://127.0.0.1:8765/v1/audio/transcriptions -F "file=@tests/fixtures/recorder.m4a" -F "language=zh"
 ```
