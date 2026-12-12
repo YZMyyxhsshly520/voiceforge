@@ -19,16 +19,19 @@ from datetime import datetime
 from pathlib import Path
 
 from . import asr
+from . import petpack
 from .config import AppConfig
 from .services import PROJECT_ROOT, tcp_ok, wait_port
 
-PLUGINS = ("vpet", "airi", "my-neuro", "coopanion", "trae")
+PLUGINS = ("vpet", "airi", "openai", "my-neuro", "coopanion", "generic", "trae")
 
 PLUGIN_TITLES = {
     "vpet": "VPet（创意工坊插件 VPetTTS / VPet.Plugin.CustomTTS）",
     "airi": "AIRI（OpenAI 兼容 TTS）",
+    "openai": "通用 OpenAI 兼容 TTS（AIRI / Amica / SillyTavern 等）",
     "my-neuro": "my-neuro（云端配置 → 云端 TTS）",
     "coopanion": "Coopanion（OpenAI TTS 或 cortico /convert 兼容）",
+    "generic": "通用 HTTP 桌宠（ChatWaifu / AI-vtuber / 脚本）",
     "trae": "Trae 宠物（桌面悬浮球 / TRAE Pets）",
 }
 
@@ -263,9 +266,19 @@ def install(
         engines = health.get("engines") or engines
 
     adapter = write_adapter_pack(cfg, plugin, voice)
+    # --apply：把语音插件真正装到本机——Trae 写技能目录，VPet 改 settings.json，
+    # 其余目标写 ~/.voiceforge/adapters/<target>/ 并留下可直接运行的 speak.py
+    package = None
+    trae_plugin = None
     vpet = None
-    if plugin == "vpet" and apply:
-        vpet = patch_vpet_settings(cfg, voice)
+    if apply:
+        package = petpack.install(cfg, plugin, base_url(cfg), voice)
+        vpet = package.get("vpet")
+        if plugin == "trae":
+            trae_plugin = package
+        from . import pets
+
+        pets.set_speech(cfg, petpack.speech_adapter(plugin), True)
 
     # ④ ASR 引导：状态写进 data/install/asr.json，同时给出一键启用命令
     asr_info = asr.status(cfg)
@@ -292,6 +305,8 @@ def install(
         "engines": engines,
         "adapter": str(adapter),
         "vpet": vpet,
+        "trae_plugin": trae_plugin,
+        "package": package,
         "asr": asr_info,
         "asr_guide": asr_lines,
         "preset": preset_result,

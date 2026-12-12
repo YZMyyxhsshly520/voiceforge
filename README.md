@@ -28,7 +28,8 @@
 | 音色克隆/转换 | 参考音频零样本建档，自动匹配已有 RVC 权重；`/convert` 有 RVC 用 RVC，没有则走「识别 → 参考音色合成」 |
 | 语音识别 | `/v1/audio/transcriptions` 代理本地 SenseVoice；启用后随主服务自动启动；`GET /v1/asr` 自查状态与修复指引 |
 | 自言自语 | 12 类事件的内置台词，可直接合成 |
-| AI 宠物接入 | `/v1/pet/manifest`、`/v1/pet/adapters`，含 Trae 专用方案；接入后卡片带「开启语音输出」按键 |
+| AI 宠物接入 | `/v1/pet/manifest`、`/v1/pet/adapters`，含 Trae 宠物语音技能包（安装后助手每轮回复自动调用本机 TTS） |
+| 通用宠物语音插件包 | `/v1/pet/packages`、`/v1/pet/package.zip?target=`、`/v1/pet/package/install`：一份包覆盖 OpenAI 兼容 / VPet / my-neuro / Coopanion / 通用 HTTP / Trae，包内 `install.py` 在下载它的电脑上自动匹配 TTS 地址 |
 | 通用宠物事件桥 | `/v1/pet/hook/{tool}`、`/v1/pet/event`，覆盖 CC Switch 管理的 16 个 AI 工具与常见桌宠 |
 | 声音调试台 | `/ui` 同源页面：试听、克隆、转换、识别、接入指引 |
 
@@ -139,7 +140,7 @@ python -m unittest discover -s tests -v
 | 音色克隆 | 只需拖入参考音频（3–10 秒），名称可留空自动用文件名；本地有同名 RVC 权重会自动复用，其余收进「高级选项」 |
 | 音色转换 | 上传源音频选目标音色：有 RVC 权重直接换声，只有参考音频时自动走「识别 → 参考音色合成」，页面会标注实际模式 |
 | 语音识别 | 上传音频转文字，可一键把结果送回合成调试 |
-| 接入 AI 宠物 | 列出 Trae、VPet、通用桌宠的配置与接口，可一键复制 |
+| 接入 AI 宠物 | 列出 Trae、VPet、通用桌宠的配置与接口；每张卡片可一键安装/下载宠物语音插件（Trae 装技能，其余写 `~/.voiceforge/adapters`），并复制配置 |
 
 服务端设置 `server.token` 后，在页面顶部填入 token 即可（保存在浏览器 localStorage）。
 
@@ -167,8 +168,12 @@ python -m unittest discover -s tests -v
 | GET | `/v1/edge-voices` | 14 个 Edge 中文音色 |
 | GET | `/v1/pet/manifest` | AI 宠物接入清单 |
 | GET | `/v1/pet/adapters` | 各宠物/协议接入方式 |
-| GET | `/v1/pet/speech` | 各接入方式的语音输出开关状态 |
-| POST | `/v1/pet/speech` | 开启/关闭某接入方式的语音输出，开启时立即试播 |
+| GET/POST | `/v1/pet/speech` | 各接入方式的服务端默认播放开关；开启时立即试播 |
+| GET | `/v1/pet/trae/plugin.zip` | 下载 Trae 宠物语音技能包（含 SKILL.md、speak.py 与本机 TTS 地址） |
+| POST | `/v1/pet/trae/install` | 把 Trae 宠物语音技能安装到本机并写入 TTS 地址、打开默认播放 |
+| GET | `/v1/pet/packages` | 通用宠物语音插件包清单：openai / vpet / my-neuro / coopanion / generic / trae |
+| GET | `/v1/pet/package.zip?target=` | 下载指定目标的插件包；包内地址按请求 Host 生成，`install.py` 换电脑后会自动重探 |
+| POST | `/v1/pet/package/install` | 安装到本机：`{target,voice}`；Trae 写技能、VPet 改 settings.json、其余写 `~/.voiceforge/adapters` |
 | GET | `/v1/pet/tools` | CC Switch 16 个 AI 工具 + 常见桌宠的接入矩阵 |
 | POST | `/v1/pet/event` | 通用宠物事件：台词 + 可选音频 |
 | POST | `/v1/pet/hook/{tool}` | Hook/notify 入口，接受原始事件 JSON 并播放 |
@@ -199,13 +204,36 @@ curl.exe -X POST http://127.0.0.1:8765/v1/audio/speech `
 
 | 宠物 / 客户端 | 推荐接法 |
 |---|---|
-| Trae 宠物（悬浮球 / TRAE Pets） | 能填 TTS 地址时用 OpenAI 兼容地址；否则用 TRAE Work + Skill/Hooks 调本地 HTTP |
-| VPet | `voiceforge install --plugin vpet --apply` |
-| AIRI、my-neuro、SillyTavern | BaseUrl `http://127.0.0.1:8765/v1` |
-| 只支持 `GET /tts?text=` 的轻量桌宠 | `http://127.0.0.1:8765/tts?text=你好&format=wav` |
-| Coopanion | OpenAI TTS 或 cortico `POST /convert` |
+| Trae 宠物（悬浮球 / TRAE Pets） | 安装 VoiceForge 宠物语音技能：助手每轮回复后调用本机 TTS 并播放（宠物本身只有语音输入，没有语音输出开关） |
+| VPet | `voiceforge install --plugin vpet --apply`，或接入页点「安装宠物语音插件」 |
+| AIRI、Amica、SillyTavern、my-neuro | BaseUrl `http://127.0.0.1:8765/v1`，或下载 `?target=openai` 插件包 |
+| 只支持 `GET /tts?text=` 的轻量桌宠 | `http://127.0.0.1:8765/tts?text=你好&format=wav`，或 `?target=generic` 插件包 |
+| Coopanion | OpenAI TTS 或 cortico `POST /convert`，或 `?target=coopanion` 插件包 |
 
-Trae 官方宠物暂未开放自定义 TTS 输出接口，因此提供三种接入方式：自定义 TTS 地址、Skill/Hooks 本地调用、STT 语音输入。配置样例见 [adapters/trae-pet.json](adapters/trae-pet.json)，也可以访问 `/v1/pet/adapters/trae` 动态生成。
+### 通用宠物语音插件包
+
+所有目标共用一套生成逻辑，下载地址带 `target`：
+
+```text
+GET /v1/pet/package.zip?target=openai     # AIRI / Amica / SillyTavern / my-neuro …
+GET /v1/pet/package.zip?target=vpet
+GET /v1/pet/package.zip?target=generic    # ChatWaifu / AI-vtuber / 脚本
+GET /v1/pet/package.zip?target=coopanion
+GET /v1/pet/package.zip?target=my-neuro
+GET /v1/pet/package.zip?target=trae       # 等同于 /v1/pet/trae/plugin.zip
+```
+
+包里有 `voiceforge-pet.json`（这台电脑的 TTS 地址、密钥、默认音色、请求体模板）、`speak.py`（直连 `/v1/audio/speech` 并播放）、`install.py` 和 `README.md`。**换一台电脑后先运行 `python install.py`**：它会探测那台电脑的 VoiceForge 地址、必要时后台拉起服务、写回 `config.json`、打开对应接入方式的默认播放并试播一句，不需要手改地址。
+
+仓库里的 [packages/](packages/README.md) 是同一份生成结果（占位地址 `127.0.0.1:8765`），可以直接从 GitHub 取用；本机生成的包带真实地址。
+
+Trae 官方宠物目前只提供「语音输入」，没有语音输出设置，也没有可填的 TTS 地址。VoiceForge 通过 Trae 技能（Skill）给助手接上声音：
+
+- `POST /v1/pet/trae/install`：把技能装进本机 `~/.trae-cn/skills/voiceforge-pet`，同时写入本机 TTS 地址、默认音色并打开服务端默认播放；
+- `GET /v1/pet/trae/plugin.zip`：下载技能包，换一台电脑后上传到 Trae（设置 → 技能与命令 → 导入），首次运行会自动探测该电脑的 VoiceForge 地址；
+- 技能内的 `resources/speak.py` 直接请求 `/v1/audio/speech` 并在本机播放，不依赖服务端音频设备。
+
+各目标的粘贴位置、自动配置细节与边界见 [docs/PETS.md](docs/PETS.md#7-通用宠物语音插件包)。配置样例见 [adapters/trae-pet.json](adapters/trae-pet.json)，也可以访问 `/v1/pet/adapters/trae` 动态生成。
 
 ### CC Switch 与多工具宠物
 
@@ -218,7 +246,7 @@ CC Switch 本身是供应商切换器，没有统一宠物 API；它管理的 16
 
 完整矩阵、各工具配置片段和事件字段见 [docs/PETS.md](docs/PETS.md)。
 
-接入插件后，在 `/ui` 的「接入 AI 宠物」页点每张卡片底部的「开启语音输出」按钮即可打开该方式的语音输出，并立即试播一句确认；状态保存在 `data/pet_speech.json`，对应接口 `GET/POST /v1/pet/speech`。详细步骤见 [docs/RUNBOOK.md](docs/RUNBOOK.md#开启语音输出按键)。
+卡片底部的「开启服务端默认播放」只影响服务端：打开后，该接入方式收到的事件在未传 `play` 时会在服务端播放，状态保存在 `data/pet_speech.json`（`GET/POST /v1/pet/speech`）。它不会让 Trae 宠物本身获得语音能力——Trae 需要点同一张卡片里的「安装宠物语音技能」。详细步骤见 [docs/RUNBOOK.md](docs/RUNBOOK.md#trae-宠物语音技能)。
 
 ## 配置
 
@@ -260,6 +288,8 @@ CC Switch 本身是供应商切换器，没有统一宠物 API；它管理的 16
 voiceforge/
   server.py          HTTP API、OpenAI/通用协议兼容、流式、静态页面
   pets.py            AI 宠物接入清单（Trae / VPet / 通用）
+  petpack.py         通用宠物语音插件包（openai/vpet/my-neuro/coopanion/generic/trae）
+  traeplugin.py      Trae 宠物语音技能（SKILL.md + speak.py + 自动配置）
   petbridge.py       通用宠物事件桥（hook 归一、台词、播放）
   web/               声音调试台（/ui，无构建、无外部依赖）
   backends/          合成引擎与降级
@@ -281,6 +311,7 @@ voiceforge/
   cli.py             命令行
 tests/               单元测试、HTTP 测试与文档检查（136 项）；tests/fixtures 放真实录音样例
 adapters/            AIRI / my-neuro / Coopanion / Trae 接入示例
+packages/            生成好的宠物语音插件包（Trae 技能包、OpenAI 兼容包；地址为占位值）
 docs/                架构、运行说明、需求对照、测试记录、宠物接入
 data/install/        插件安装模板（模型与生成音频不入库）
 tools/asr_server.py  本地 SenseVoice 桥接

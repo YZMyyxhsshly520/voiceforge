@@ -34,19 +34,21 @@ OK
 
 | 测试文件 | 用例数 | 覆盖内容 | 结果 |
 |---|---:|---|---|
-| `tests/test_http.py` | 26 | 健康检查、模型/音色、OpenAI 合成、兼容 `/tts`、Azure、ElevenLabs、ASR/转换错误、参考音色转换、音色匹配与权重复用、`/ui` 静态页、宠物接入清单、情绪目录、宠物事件与 Hook、情绪参数计划 | 通过 |
+| `tests/test_http.py` | 38 | 健康检查、模型/音色、OpenAI 合成、兼容 `/tts`、Azure、ElevenLabs、ASR/转换错误、参考音色转换、音色匹配与权重复用、`/ui` 静态页、宠物接入清单、插件包清单/下载/安装、情绪目录、宠物事件与 Hook、情绪参数计划 | 通过 |
 | `tests/test_core.py` | 14 | 配置、音色档案、导入校验、音频工具 | 通过 |
 | `tests/test_emotion_chat.py` | 14 | 情绪标记、17 种情绪、中文别名、副语言、强度、口语填充、自言自语 | 通过 |
 | `tests/test_stream.py` | 13 | 逐句流式、NDJSON、PCM、快速起播、Edge 默认音色、Edge 音色列表 | 通过 |
 | `tests/test_asr_presets.py` | 13 | ASR 引导、ASR 随服务自动启动配置、内置预设、Edge 档案 | 通过 |
 | `tests/test_services.py` | 11 | 引擎状态、端口探测、VPet 配置、Trae 适配包 | 通过 |
 | `tests/test_speech.py` | 11 | 清理、分句、停顿、韵律、口语化、情绪参数覆盖、wav 润色 | 通过 |
+| `tests/test_petpack.py` | 9 | 目标别名归一、包内容、VPet/Coopanion 专属字段、Trae 技能复用、安装落盘、`speak.py --install` 自动匹配本机地址 | 通过 |
+| `tests/test_petbridge.py` | 9 | Hook 事件归一、Claude transcript 兜底、通知正文、台词截断、工具 id | 通过 |
 | `tests/test_voicefx.py` | 7 | 12 种变声器列表、wav 有效性、档案/请求参数优先级 | 通过 |
 | `tests/test_compat.py` | 5 | SSML、语速/音高/音量、格式别名 | 通过 |
-| `tests/test_petbridge.py` | 7 | Hook 事件归一、Claude transcript 兜底、通知正文、台词截断、工具 id | 通过 |
+| `tests/test_traeplugin.py` | 5 | Trae 技能包内容、安装落盘、`speak.py` 直连 TTS 与地址探测 | 通过 |
 | `tests/test_clone_recorder.py` | 11 | 真实录音 m4a 校验、名称留空推导、文件名匹配、RVC 权重 `.pth`+`.index` 复用、参考音色转换、ASR 自启并发与失败隔离 | 通过 |
 | `tests/test_docs.py` | 4 | 必需文档存在、Markdown 内部链接、README 文档索引、Mermaid/代码围栏 | 通过 |
-| **合计** | **136** | | **全部通过** |
+| **合计** | **164** | | **全部通过** |
 
 ## 3. 真实接口验证（本地服务 8765）
 
@@ -78,10 +80,12 @@ OK
 | E22 | 真实录音克隆 | `POST /v1/voices/import/upload`，`reference=recorder.m4a`，`consent=true` | 201；`kind=reference`、`files.ref_audio=ref.m4a`、`ready=true`；录音可直接建档 | 通过 |
 | E23 | 真实录音参考转换 | `POST /convert`，`file=recorder.m4a`，`voice=录音机测试音色`（只有参考音频） | 200；1,211,056 字节 wav；`X-Voiceforge-Convert-Mode: reference`、`X-Voiceforge-Backend: edge` | 通过 |
 | E24 | 清理测试档案 | `DELETE /v1/voices/录音机测试音色` | 200；`deleted` 返回档案名 | 通过 |
-| E25 | 语音输出按键 | 打开 `/ui` → 「接入 AI 宠物」→ 点 VPet 卡片「开启语音输出」 | 6 张卡片均有按钮；按钮变为「语音输出已开启（点击关闭）」；示例语音播放；`GET /v1/pet/speech` 返回 `{"vpet": true}` | 通过 |
-| E26 | 语音输出失败兜底 | `POST /v1/pet/speech` 且模拟本机播放失败 | 200；`played=false`；返回 `audio_base64`；页面改用浏览器播放 | 通过 |
+| E25 | 服务端默认播放按键 | 打开 `/ui` → 「接入 AI 宠物」→ 点 VPet 卡片「开启服务端默认播放」 | 6 张卡片均有按钮；按钮变为「服务端默认播放已开启（点击关闭）」；示例语音播放；`GET /v1/pet/speech` 返回 `{"vpet": true}` | 通过 |
+| E26 | 播放失败兜底 | `POST /v1/pet/speech` 且模拟本机播放失败 | 200；`played=false`；返回 `audio_base64`；页面改用浏览器播放 | 通过 |
 | E27 | ASR 状态自查 | `GET /v1/asr` | 200；`enabled`、`reachable`、`guide`、日志路径与启用命令齐全；未启用时识别接口 hint 指向启用命令 | 通过 |
 | E28 | 旧进程缺新接口 | 对旧服务请求 `GET /v1/pet/speech` | 404；hint 提示「重启 voiceforge serve」；`/health` 的 `version` 可判断版本 | 通过 |
+| E29 | Trae 宠物语音技能 | `POST /v1/pet/trae/install`；`GET /v1/pet/trae/plugin.zip` | 200；技能写入 `~/.trae-cn/skills/voiceforge-pet`；`config.json` 的 `base_url` 为请求 Host；`trae` 默认播放开关打开；zip 内含 `SKILL.md`、`resources/speak.py`、`resources/config.json` | 通过 |
+| E30 | 通用宠物语音插件包 | `GET /v1/pet/packages`；`GET /v1/pet/package.zip?target=generic`；`POST /v1/pet/package/install` | 200；6 个目标（openai/vpet/my-neuro/coopanion/generic/trae）；zip 内含 `voiceforge-pet.json`、`config.json`、`speak.py`、`install.py`；`config.json` 的 `profile=generic`、`base_url` 为请求 Host；安装后 `generic` 默认播放开关打开；未知 target 返回 400 并列出可选值 | 通过 |
 
 ## 4. 浏览器验证
 
@@ -92,7 +96,7 @@ OK
 | 音色克隆 | 默认只有拖拽区 +「音色名称（可选）」+「高级选项」折叠块；拖拽区、名称框正常显示，折叠块默认收起、点击可展开角色描述/预设/参考文本/手动 RVC |
 | 音色转换 | 目标音色下拉含「桌宠助理-慧慧 · 参考音频」；选中后出现提示「该音色没有 RVC 权重，将自动走「语音识别 → 参考音色合成」」；「初音未来 · RVC」显示 RVC 模式 |
 | 语音识别 | 音频文件、语言选择、开始识别按钮完整 |
-| 接入 AI 宠物 | 6 张适配卡；CC Switch 卡展示 Hook/notify、插件/MCP、OpenAI 三种模式与示例地址 |
+| 接入 AI 宠物 | 6 张适配卡；OpenAI / Trae / VPet / 通用 HTTP / Coopanion 卡都有「安装宠物语音插件」「下载插件包」，点击 OpenAI 卡安装后提示「已安装到 ~\.voiceforge\adapters\openai」；CC Switch 卡展示 Hook/notify、插件/MCP、OpenAI 三种模式与示例地址 |
 | 新情绪参数 | 选中 `tsundere` 后显示「语速 ×1.03 · 音量 ×1.03 · 停顿 ×0.94 · 音高 +0.35」 |
 | 情绪滑块 | 选中 `tsundere` 后四个滑块启用；语速拖到 1.25 后出现「已微调」；点「试听此情绪」返回 200，播放器时长 4.228 秒，显示后端 edge/情绪 tsundere |
 | 音色克隆可视化 | 拖拽区、5 个角色预设、RVC 开关正常；勾选 RVC 后出现 `.pth`/`.index` 字段；音色列表含试听/合成/删除（预设与 RVC 现已收进「高级选项」） |
@@ -112,6 +116,7 @@ CI 安装 ffmpeg 与 `requirements.txt` 后执行 `python -m unittest discover -
 ## 6. 已知限制
 
 - Trae 宠物没有公开的自定义 TTS 输出接口，只能通过 OpenAI 兼容地址、Skill/Hooks 或 STT 接入；不把平台不存在的插件 API 当作已支持。
+- 通用插件包覆盖的是协议族（OpenAI 兼容 / 本地 HTTP / 客户端脚本），不是逐个桌宠的安装器；个别桌宠版本改了设置页字段时，以 `voiceforge-pet.json` 里的标准四件套对照官方文档填写。
 - CC Switch 没有统一的宠物 API，多工具接入依赖各工具自己的 Hook、notify、插件或 MCP；矩阵里用 `conditional` 标注，具体字段以工具当前版本为准。
 - Hook 播放发生在服务所在机器；服务在远端时用 `audio=1` 取回音频，不能依赖 `play=true`。
 - RVC 转换和 ASR 不在 CI 中执行：CI 没有本地权重与 SenseVoice 模型，二者由真实接口验证覆盖。

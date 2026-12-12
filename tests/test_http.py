@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import http.client
+import io
 import json
 import tempfile
 import threading
 import unittest
 import urllib.parse
+import zipfile
 from pathlib import Path
 from unittest import mock
 
@@ -262,6 +264,88 @@ class HttpTest(unittest.TestCase):
         self.assertEqual(status, 200, data)
         self.assertFalse(payload["played"])
         self.assertTrue(payload.get("audio_base64"))
+
+    def test_trae_plugin_download_bakes_request_host(self) -> None:
+        """技能包里的 TTS 地址必须来自本次请求的 Host，下载到哪台电脑都能直接用。"""
+        status, headers, data = self.request("GET", "/v1/pet/trae/plugin.zip")
+        self.assertEqual(status, 200, data)
+        self.assertIn("application/zip", headers["content-type"])
+        self.assertIn("voiceforge-pet-skill.zip", headers["content-disposition"])
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            names = archive.namelist()
+            config = json.loads(archive.read("resources/config.json").decode("utf-8"))
+            skill = archive.read("SKILL.md").decode("utf-8")
+        self.assertIn("SKILL.md", names)
+        self.assertIn("resources/speak.py", names)
+        self.assertEqual(config["base_url"], f"http://127.0.0.1:{self.port}")
+        self.assertEqual(config["api_key"], "voiceforge")
+        self.assertIn("speak.py", skill)
+
+    def test_trae_plugin_install_enables_speech(self) -> None:
+        with mock.patch(
+            "voiceforge.traeplugin.install",
+            return_value={"ok": True, "path": "C:/tmp/skills/voiceforge-pet", "base_url": "http://127.0.0.1:1"},
+        ) as install:
+            status, _headers, data = self.request("POST", "/v1/pet/trae/install", {})
+        self.assertEqual(status, 200, data)
+        payload = json.loads(data)
+        self.assertTrue(payload["ok"])
+        self.assertTrue(payload["switches"]["trae"])
+        install.assert_called_once()
+
+        status, _headers, data = self.request("GET", "/v1/pet/speech")
+        self.assertTrue(json.loads(data)["data"]["trae"])
+
+    def test_pet_packages_expose_all_targets(self) -> None:
+        status, _headers, data = self.request("GET", "/v1/pet/packages")
+        self.assertEqual(status, 200, data)
+        payload = json.loads(data)
+        self.assertEqual(
+            [item["target"] for item in payload["data"]],
+            ["openai", "vpet", "my-neuro", "coopanion", "generic", "trae"],
+        )
+        openai = payload["data"][0]
+        self.assertEqual(openai["api_base"], f"http://127.0.0.1:{self.port}/v1")
+        self.assertTrue(openai["download_url"].endswith("/v1/pet/package.zip?target=openai"))
+
+    def test_pet_package_zip_writes_request_host(self) -> None:
+        """插件包里的地址来自本次请求 Host；换电脑后 install.py 会重新探测。"""
+        status, headers, data = self.request("GET", "/v1/pet/package.zip?target=generic")
+        self.assertEqual(status, 200, data)
+        self.assertIn("application/zip", headers["content-type"])
+        self.assertIn("voiceforge-pet-generic.zip", headers["content-disposition"])
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            names = archive.namelist()
+            pet = json.loads(archive.read("voiceforge-pet.json").decode("utf-8"))
+            config = json.loads(archive.read("config.json").decode("utf-8"))
+            installer = archive.read("install.py").decode("utf-8")
+        self.assertIn("speak.py", names)
+        self.assertIn("install.py", names)
+        self.assertEqual(pet["api_base"], f"http://127.0.0.1:{self.port}/v1")
+        self.assertEqual(config["profile"], "generic")
+        self.assertIn('TARGET = "generic"', installer)
+
+    def test_pet_package_install_rejects_unknown_target(self) -> None:
+        status, _headers, data = self.request("POST", "/v1/pet/package/install", {"target": "nope"})
+        self.assertEqual(status, 400)
+        self.assertIn("openai", json.loads(data)["error"]["message"])
+
+    def test_pet_package_install_enables_matching_switch(self) -> None:
+        with mock.patch(
+            "voiceforge.petpack.install",
+            return_value={"ok": True, "target": "openai", "dir": "C:/tmp/adapters/openai"},
+        ) as install:
+            status, _headers, data = self.request(
+                "POST", "/v1/pet/package/install", {"target": "airi"}
+            )
+        self.assertEqual(status, 200, data)
+        payload = json.loads(data)
+        self.assertTrue(payload["switches"]["openai"])
+        install.assert_called_once()
+        self.assertEqual(install.call_args[0][1], "openai")
+
+        status, _headers, data = self.request("GET", "/v1/pet/speech")
+        self.assertTrue(json.loads(data)["data"]["openai"])
 
     def test_asr_status_endpoint(self) -> None:
         """插件和页面靠 /v1/asr 判断「听」是否可用。"""
@@ -529,6 +613,8 @@ class HttpTest(unittest.TestCase):
         trae = next(item for item in payload["data"] if item["id"] == "trae")
         self.assertEqual([mode["id"] for mode in trae["modes"]], ["custom_tts", "skill_tool", "voice_input"])
         self.assertTrue(trae["endpoints"]["tts"]["url"].endswith("/v1/audio/speech"))
+        self.assertTrue(trae["plugin"]["install_url"].endswith("/v1/pet/trae/install"))
+        self.assertTrue(trae["plugin"]["download_url"].endswith("/v1/pet/trae/plugin.zip"))
 
         status, _headers, data = self.request("GET", "/v1/pet/adapters/trae")
         self.assertEqual(status, 200)

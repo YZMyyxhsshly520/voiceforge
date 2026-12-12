@@ -879,7 +879,40 @@ function renderAdapters(payload) {
     summary.textContent = adapter.summary || '';
     card.appendChild(summary);
 
-    // 接入插件后用它一键开启语音输出：状态落盘在服务端，事件默认播放跟随该开关
+    // 插件包：Trae 装技能目录，其余桌宠落到 ~/.voiceforge/adapters，都自带可直接运行的 speak.py
+    if (adapter.plugin) {
+      const pluginRow = document.createElement('div');
+      pluginRow.className = 'row-actions';
+      const install = document.createElement('button');
+      install.type = 'button';
+      install.className = 'ghost';
+      install.textContent = adapter.plugin.label || '安装宠物语音插件';
+      install.addEventListener('click', async () => {
+        setBusy(install, true, '正在安装…');
+        try {
+          const data = await (await api(adapter.plugin.install_url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ target: adapter.plugin.target || adapter.id }),
+          })).json();
+          const where = data.path || data.dir || '';
+          toast(`已安装到 ${where}${data.hint ? `；${data.hint}` : ''}`);
+        } catch (error) {
+          toast(error.message);
+        } finally {
+          setBusy(install, false);
+        }
+      });
+      const download = document.createElement('a');
+      download.className = 'link ghost';
+      download.href = adapter.plugin.download_url;
+      download.setAttribute('download', `voiceforge-pet-${adapter.plugin.target || adapter.id}.zip`);
+      download.textContent = '下载插件包';
+      pluginRow.append(install, download);
+      card.appendChild(pluginRow);
+    }
+
+    // 这个开关只控制服务端事件播放，不会给桌宠本身安装语音能力
     const speech = adapter.speech || { enabled: false };
     const speechRow = document.createElement('div');
     speechRow.className = 'row-actions';
@@ -892,7 +925,7 @@ function renderAdapters(payload) {
     } else {
       const renderSpeech = (enabled) => {
         toggle.className = enabled ? 'ghost active' : 'ghost';
-        toggle.textContent = enabled ? '语音输出已开启（点击关闭）' : '开启语音输出';
+        toggle.textContent = enabled ? '服务端默认播放已开启（点击关闭）' : '开启服务端默认播放';
       };
       renderSpeech(Boolean(speech.enabled));
       toggle.addEventListener('click', async () => {
@@ -910,15 +943,15 @@ function renderAdapters(payload) {
           speech.enabled = data.enabled;
           renderSpeech(data.enabled);
           if (!data.enabled) {
-            toast(`已关闭 ${adapter.name} 的语音输出`);
+            toast(`已关闭 ${adapter.name} 的服务端默认播放`);
           } else if (data.played) {
-            toast(`已开启 ${adapter.name} 的语音输出，示例语音已播放`);
+            toast(`已开启 ${adapter.name} 的服务端默认播放，示例语音已播放`);
           } else if (data.audio_base64) {
             // 服务端放不出声（远端/无音频设备）时，退回浏览器播放，插件仍需保证用户听到
             playBase64Audio(data.audio_base64, data.format || 'wav');
-            toast(`已开启 ${adapter.name} 的语音输出，本机播放失败，已改用浏览器播放`);
+            toast(`已开启 ${adapter.name} 的服务端默认播放，本机播放失败，已改用浏览器播放`);
           } else {
-            toast(`已开启 ${adapter.name} 的语音输出，但本机播放失败：检查音频设备，或把音频取回客户端播放`);
+            toast(`已开启 ${adapter.name} 的服务端默认播放，但本机播放失败：检查音频设备，或把音频取回客户端播放`);
           }
         } catch (error) {
           // 失败时回到当前真实状态，别停留在「正在试播…」

@@ -1,0 +1,67 @@
+{
+  "target": "openai",
+  "title": "OpenAI 兼容 TTS 客户端",
+  "family": "openai",
+  "targets": [
+    "AIRI",
+    "Amica",
+    "SillyTavern",
+    "Open-LLM-VTuber",
+    "my-neuro",
+    "其他能填 TTS 地址的桌宠"
+  ],
+  "how": "TTS 服务商选「OpenAI 兼容 / 自定义 TTS」，Base URL 填 api_base，API Key 填 api_key，Voice 填 voice。",
+  "api_base": "http://127.0.0.1:8765/v1",
+  "tts_url": "http://127.0.0.1:8765/v1/audio/speech",
+  "tts_stream_url": "http://127.0.0.1:8765/v1/audio/speech?stream=1&stream_format=ndjson",
+  "get_tts_url": "http://127.0.0.1:8765/tts?text=你好&format=wav",
+  "stt_url": "http://127.0.0.1:8765/v1/audio/transcriptions",
+  "voices_url": "http://127.0.0.1:8765/v1/voices",
+  "health_url": "http://127.0.0.1:8765/health",
+  "pet_event_url": "http://127.0.0.1:8765/v1/pet/event",
+  "pet_hook_url": "http://127.0.0.1:8765/v1/pet/hook/{tool}",
+  "speech_toggle_url": "http://127.0.0.1:8765/v1/pet/speech",
+  "api_key": "voiceforge",
+  "model": "voiceforge",
+  "voice": "",
+  "response_format": "wav",
+  "body_template": {
+    "model": "voiceforge",
+    "input": "[joy]主人回来啦",
+    "voice": "",
+    "response_format": "wav"
+  },
+  "markup": {
+    "emotion": [
+      "joy",
+      "sad",
+      "soft",
+      "excited",
+      "shy",
+      "angry",
+      "surprise",
+      "fear",
+      "disgust",
+      "proud",
+      "confused",
+      "sleepy",
+      "tsundere",
+      "love",
+      "panic",
+      "cold",
+      "neutral"
+    ],
+    "paralanguage": [
+      "laugh",
+      "sigh",
+      "breath",
+      "cough",
+      "hum",
+      "gasp",
+      "sniff",
+      "hmph"
+    ]
+  },
+  "version": "0.1.0",
+  "created_at": "2026-12-12T21:18:26"
+}

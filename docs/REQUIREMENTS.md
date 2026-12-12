@@ -30,13 +30,17 @@
 | R19 | ASR 随主服务自动启动，并写入程序默认行为 | `AsrConfig.auto_start`；`AppConfig.__post_init__` 同步 `engines["asr"]`；`cli._autostart_engines` 每引擎独立线程启动 | `tests/test_clone_recorder.py::AsrAutoStartTest`、重启服务后 `/health` 显示 `engines.asr.state=running`、`asr.reachable=true` | ✅ |
 | R20 | 克隆页简化：放入音频即自动配置可复用的 RVC 权重 | `GET /v1/voices/match` 匹配已有档案；上传带 `reuse=<id>` 时服务端复制 `.pth`/`.index`；名称留空用文件名；手动权重收进「高级选项」 | `tests/test_clone_recorder.py`（真实录音上传、匹配、复用 `.pth`+`.index`）、`test_voice_match_and_reuse_rvc`、浏览器实测 | ✅ |
 | R21 | 音色转换支持直接走参考音频克隆 | `/convert` 无 RVC 权重时 `_reference_convert`：ASR 转写 → 用参考音色合成；RVC 不可用也回退；响应头 `X-Voiceforge-Convert-Mode` / `X-Voiceforge-Transcript` | `tests/test_clone_recorder.py::test_recorder_convert_falls_back_to_reference`、真实录音 `/convert` 返回 `reference` 模式、ASR 识别成功 | ✅ |
-| R22 | 桌宠 / AI 宠物接入插件后可一键开启语音输出 | 接入卡片「开启语音输出」按钮；`GET/POST /v1/pet/speech` 落盘 `data/pet_speech.json`；开启后 `/v1/pet/event` 默认播放，切换时立即试播 | `tests/test_http.py::test_pet_speech_toggle`、浏览器实测 | ✅ |
-| R23 | 开启语音输出失败可诊断，语音输入（ASR）可自查 | 试播失败不落盘；`played=false` 时返回 `audio_base64`，页面自动改用浏览器播放；`GET /v1/asr` 返回状态/指引/日志；识别失败按「未启用 / 引擎未起 / 识别失败」给不同 hint | `tests/test_http.py`（试播失败、audio 回退、`/v1/asr`、未启用 hint）、浏览器实测 | ✅ |
-| R24 | 旧进程缺新接口时可诊断 | 未知路由统一 404 且 hint 提示重启/升级；`/health` 返回 `version` 与路由数；旧版服务上调试页禁用语音输出按钮并说明 | `tests/test_http.py`（`/health` version、未知路由 hint）、浏览器实测 | ✅ |
+| R22 | 桌宠 / AI 宠物的事件可在服务端默认播放 | 接入卡片「开启服务端默认播放」按钮；`GET/POST /v1/pet/speech` 落盘 `data/pet_speech.json`；开启后 `/v1/pet/event` 默认播放，切换时立即试播（不改变桌宠自身能力） | `tests/test_http.py::test_pet_speech_toggle`、浏览器实测 | ✅ |
+| R23 | 服务端播放失败可诊断，语音输入（ASR）可自查 | 试播失败不落盘；`played=false` 时返回 `audio_base64`，页面自动改用浏览器播放；`GET /v1/asr` 返回状态/指引/日志；识别失败按「未启用 / 引擎未起 / 识别失败」给不同 hint | `tests/test_http.py`（试播失败、audio 回退、`/v1/asr`、未启用 hint）、浏览器实测 | ✅ |
+| R24 | 旧进程缺新接口时可诊断 | 未知路由统一 404 且 hint 提示重启/升级；`/health` 返回 `version` 与路由数；旧版服务上调试页禁用播放按钮并说明 | `tests/test_http.py`（`/health` version、未知路由 hint）、浏览器实测 | ✅ |
+| R25 | Trae 宠物安装后自动调用本机 TTS 说话 | `traeplugin.py` 生成技能包；`POST /v1/pet/trae/install` 写入 `~/.trae-cn/skills/voiceforge-pet` 与本机 TTS 地址、默认音色，并打开 `trae` 默认播放；`GET /v1/pet/trae/plugin.zip` 供换机安装；`speak.py` 直连 `/v1/audio/speech` 并在客户端播放 | `tests/test_traeplugin.py`、`tests/test_http.py`（技能包与安装接口）、`voiceforge install --plugin trae --apply` | ✅ |
+| R26 | 通用宠物语音插件包：安装后自动使用下载它的电脑的 TTS 地址，覆盖主流桌宠 | `petpack.py` 按协议族生成 openai / vpet / my-neuro / coopanion / generic / trae 六种包；`GET /v1/pet/packages` 列清单、`GET /v1/pet/package.zip?target=` 下载、`POST /v1/pet/package/install` 安装；包内 `install.py` 自动探测/拉起本机服务、写回 `config.json`、打开对应默认播放并试播；`voiceforge install --plugin <target> --apply` 与 `voiceforge package --target` 等价 | `tests/test_petpack.py`、`tests/test_http.py`（清单/下载/安装）、`GET /v1/pet/packages`、`voiceforge package --target openai --out packages/voiceforge-pet-openai` | ✅ |
 
 > R19 说明：ASR 的启用开关是 `asr.enabled`，写入配置后 `voiceforge serve` 会自动拉起；`auto_start=false` 时只允许手动启动。RVC 权重无法从一段音频即时训练，R20 的“自动配置”是自动匹配并复用已有权重，未命中则建参考音频档案，由 R21 负责转换。
 
-> R13 说明：Trae 官方宠物暂未开放自定义 TTS 输出接口，因此按「OpenAI 兼容地址 → TRAE Work + Skill/Hooks 调本地 HTTP → STT 语音输入」三种方式接入；不改动 Trae 本体，也不假设不存在的插件 API。
+> R13 说明：Trae 官方宠物目前只支持语音输入，没有语音输出开关或自定义 TTS 地址；因此 R25 通过 Trae 技能在客户端调用本机 TTS 地址，不改动 Trae 本体，也不假设不存在的插件 API。
+
+> R26 说明：主流桌宠的 TTS 接入归为三类协议（OpenAI 兼容 / 本地 HTTP / 客户端脚本），插件包按协议族生成而不是逐产品定制；能填地址的桌宠填 `voiceforge-pet.json`，不能填的用 `speak.py` 出声。插件不控制动画与口型。
 
 ## 2. 功能与接口对照
 

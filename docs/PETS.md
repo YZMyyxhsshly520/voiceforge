@@ -11,6 +11,7 @@ CC Switch 是 AI 编程工具的**供应商切换与路由管理器**，本身�
 | `POST /v1/pet/hook/{tool}` | 接收 Claude Code / Codex 等工具的原始 Hook JSON，自动识别事件、生成台词、合成并播放 |
 | `POST /v1/pet/event` | 给插件、MCP、脚本用的标准事件入口 |
 | `GET /v1/pet/tools` | 20 个工具/桌宠的接入矩阵（16 个 CC Switch 工具 + Trae/VPet/AIRI/通用） |
+| `GET /v1/pet/packages` | 通用宠物语音插件包清单（见第 7 节） |
 | `voiceforge hook <tool>` | 命令行桥接：读 stdin 或参数里的 JSON，转发到本地服务 |
 
 任何能执行命令或发 HTTP 的宠物/工具，都能在 1 分钟内接上声音。
@@ -162,7 +163,7 @@ curl.exe -X POST http://127.0.0.1:8765/v1/pet/event `
 | `text` | 覆盖默认台词，可直接带 `[joy]` 等标记 |
 | `voice` | 音色 id，留空用默认音色 |
 | `speak` | 是否合成，默认 true |
-| `play` | 是否在本机播放；不传时跟随该接入方式的「语音输出」开关（见第 6 节），hook 默认 true |
+| `play` | 是否在本机播放；不传时跟随该接入方式的服务端播放开关（见第 6 节），hook 默认 true |
 | `audio` | 是否在 JSON 里返回 `audio_base64` |
 
 响应示例：
@@ -185,16 +186,23 @@ curl.exe -X POST http://127.0.0.1:8765/v1/pet/event `
 }
 ```
 
-## 6. 开启语音输出（按键）
+## 6. Trae 宠物语音技能与服务端播放开关
 
-第三方桌宠自身通常没有可编程的语音开关，因此按键由 voiceforge 的接入页提供，点一下即作用于对应的桌宠/插件。接入插件后不需要再改配置：
+Trae 宠物目前只支持语音输入，没有语音输出开关，也没有可填的自定义 TTS 地址。VoiceForge 用一个 Trae 技能给助手接上声音：
+
+1. `POST /v1/pet/trae/install` 把技能装进 `~/.trae-cn/skills/voiceforge-pet`，写入本机 TTS 地址、默认音色，并打开 `trae` 的服务端默认播放；
+2. 技能的 `resources/speak.py` 直接请求 `/v1/audio/speech`，在运行 Trae 的电脑上播放；换电脑后运行一次 `--install` 会自动重新探测地址；
+3. `GET /v1/pet/trae/plugin.zip` 可下载技能包，在 Trae 的 设置 → 技能与命令 → 导入 中上传。
+
+### 服务端播放开关
+
+接入页每张卡片底部的「开启服务端默认播放」只控制服务端行为，**不会让桌宠本身获得语音能力**：
 
 1. 打开 `http://127.0.0.1:8765/ui`，切到「接入 AI 宠物」；
-2. 找到刚接入的方式（Trae / VPet / 通用 OpenAI / CC Switch / 通用 HTTP / Coopanion），点卡片底部的「开启语音输出」；
-3. 按钮变为「语音输出已开启（点击关闭）」，服务会立即合成并播放一句示例，确认这条链路能出声；试播失败时开关不会打开，接口返回失败原因；服务端放不出声时接口会附 `audio_base64`，页面自动改用浏览器播放，插件也可请求 `audio=1` 自行播放；
-4. 之后该接入方式收到的事件不传 `play` 时默认播放；再点一次按钮关闭，恢复默认静默。
+2. 点「开启服务端默认播放」，服务会立即合成并播放一句示例；试播失败时开关不会打开，失败原因会返回页面；服务端放不出声时接口附 `audio_base64`，页面改用浏览器播放；
+3. 之后该接入方式收到的事件不传 `play` 时默认在服务端播放；再点一次关闭。
 
-`play` 的优先级：请求显式传参 > 该接入方式的语音输出开关 > 接口默认值（event 静默、hook 播放）。
+`play` 的优先级：请求显式传参 > 该接入方式的服务端播放开关 > 接口默认值（event 静默、hook 播放）。
 
 开关按接入方式保存在 `data/pet_speech.json`，重启服务后保持。脚本里等价切换：
 
@@ -202,7 +210,7 @@ curl.exe -X POST http://127.0.0.1:8765/v1/pet/event `
 # 查看当前开关
 curl.exe http://127.0.0.1:8765/v1/pet/speech
 
-# 开启 CC Switch 工具的语音输出
+# 开启 CC Switch 工具的服务端默认播放
 curl.exe -X POST http://127.0.0.1:8765/v1/pet/speech `
   -H "Content-Type: application/json" `
   -d '{\"adapter\":\"cc-switch\",\"enabled\":true}'
@@ -210,7 +218,63 @@ curl.exe -X POST http://127.0.0.1:8765/v1/pet/speech `
 
 `adapter` 可选：`openai`、`trae`、`vpet`、`cc-switch`、`generic`、`coopanion`。Hook 里的工具名会自动归到对应接入方式，例如 `claude-code`、`codex` 都归 `cc-switch`。
 
-## 7. 注意
+## 7. 通用宠物语音插件包
+
+接入页每张卡片上的「安装宠物语音插件 / 下载插件包」对应同一套生成逻辑，按协议族覆盖市面上的桌宠与智能体：
+
+| target | 覆盖 | 装到哪 | 你还要填什么 |
+|---|---|---|---|
+| `openai` | AIRI、Amica、SillyTavern、Open-LLM-VTuber、my-neuro 等 OpenAI 兼容客户端 | `~/.voiceforge/adapters/openai/` | Base URL、API Key、Voice |
+| `vpet` | VPetLLM / VPet.Plugin.CustomTTS | 改 `Documents/VPetLLM/TTS/settings.json` + `~/.voiceforge/adapters/vpet/` | 不用填，Provider 已设成 OpenAI |
+| `my-neuro` | my-neuro 云端配置 | `~/.voiceforge/adapters/my-neuro/` | 云端 TTS 服务商选 OpenAI 兼容 |
+| `coopanion` | Coopanion / cortico | `~/.voiceforge/adapters/coopanion/` | OpenAI 段，或 `/convert` 的 multipart 字段 |
+| `generic` | ChatWaifu、AI-vtuber、只支持 GET 的桌宠、脚本 | `~/.voiceforge/adapters/generic/` | 直接 GET `.../tts?text=` |
+| `trae` | Trae 宠物 | `~/.trae-cn/skills/voiceforge-pet` | 不用填，导入技能即可 |
+
+每个包里都有：
+
+| 文件 | 作用 |
+|---|---|
+| `voiceforge-pet.json` | 这台电脑的 TTS 地址、api_key、默认音色、请求体模板、情绪标记、该目标要粘的位置 |
+| `speak.py` | 直连 `/v1/audio/speech` 并在本机播放；`--status` 自检，`--install` 重新探测地址 |
+| `install.py` | 换电脑后的一键安装：自动匹配本机 TTS 地址并试播 |
+| `config.json` | speak.py 使用的地址与参数（install 会改写） |
+| `README.md` | 该目标的具体填写步骤 |
+
+接口与命令行：
+
+```powershell
+# 看清单
+curl.exe http://127.0.0.1:8765/v1/pet/packages
+# 下载 openai 目标的插件包
+curl.exe -o voiceforge-pet-openai.zip "http://127.0.0.1:8765/v1/pet/package.zip?target=openai"
+# 直接装到本机
+curl.exe -X POST http://127.0.0.1:8765/v1/pet/package/install `
+  -H "Content-Type: application/json" -d '{\"target\":\"openai\"}'
+
+# 命令行等价
+py -3 -m voiceforge install --plugin openai --apply
+py -3 -m voiceforge package --target openai --out packages/voiceforge-pet-openai
+```
+
+`--plugin` 可选：`vpet`、`airi`、`openai`、`my-neuro`、`coopanion`、`generic`、`trae`。
+
+### 换电脑后为什么不用改地址
+
+包里的 `install.py` 依次做四件事：
+
+1. 把 `speak.py` / `config.json` / `voiceforge-pet.json` 复制到该电脑的 `~/.voiceforge/adapters/<target>/`；
+2. 用配置里的地址探 `/health`，不通就按 `127.0.0.1:8765` → `8766…8779` 逐个尝试；
+3. 都没有就尝试 `python -m voiceforge serve` 后台拉起服务，再把可用地址写回 `config.json`；
+4. 打开该接入方式的服务端默认播放（`POST /v1/pet/speech`）并试播一句。
+
+### 边界
+
+- 插件只负责「让桌宠出声」，不控制动画、口型、动作；需要口型时用 `stream=true&stream_format=ndjson` 返回的 `words[]` 自行驱动。
+- 不同桌宠/版本的设置页字段可能不同，`voiceforge-pet.json` 给的是标准 OpenAI 兼容四件套，界面里找不到的项以该桌宠官方文档为准。
+- 服务跑在远端机器时，把包里的地址改成内网 IP 并设置 `server.token`；播放发生在运行服务的那台电脑。
+
+## 8. 注意
 
 - 播放发生在**运行服务的那台机器**；如果服务跑在远端，用 `audio=1` 取回音频自行播放。
 - Hook 默认 `play=true`，测试或静默场景用 `?play=0`。

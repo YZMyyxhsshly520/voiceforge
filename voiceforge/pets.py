@@ -17,13 +17,13 @@ import os
 import threading
 from pathlib import Path
 
-from . import __version__
+from . import __version__, petpack, traeplugin
 from .config import AppConfig
 
 # 页面与接口的说明集中放这里，改一处就能同时更新 /v1/pet/adapters 和接入文档
 TRAE_NOTE = (
-    "Trae 官方宠物暂未开放自定义 TTS 输出接口。若设置里能填 TTS/STT 地址，"
-    "用 OpenAI 兼容地址即可；否则用 TRAE Work + Skill（或 Hooks）在本地调用下面的 HTTP 接口。"
+    "Trae 官方宠物目前只有语音输入，没有语音输出开关或可填的 TTS 地址。"
+    "点「安装宠物语音技能」后，助手每轮回复会调用本机 TTS 地址并在客户端播放。"
 )
 
 ENDPOINT_TABLE = {
@@ -245,7 +245,7 @@ def tool_matrix(base: str) -> list[dict]:
         ),
         item(
             "trae", "Trae 宠物", "ByteDance", "Skill / HTTP", "conditional",
-            "能填 TTS 地址时用 OpenAI 兼容地址；否则用 TRAE Work + Skill 调 /v1/pet/event。",
+            "Trae 宠物只支持语音输入；安装 VoiceForge 宠物语音技能后，助手每轮回复会调用本机 TTS 并在客户端播放。",
         ),
         item(
             "vpet", "VPet", "社区", "OpenAI TTS", "native",
@@ -291,7 +291,7 @@ def adapters(cfg: AppConfig, base: str, default_voice: str = "") -> list[dict]:
             "modes": [
                 {
                     "id": "custom_tts",
-                    "name": "① 自定义 TTS 地址（若宠物设置里支持）",
+                    "name": "① 其他支持 TTS 地址的客户端（Trae 宠物无此设置）",
                     "config": dict(openai),
                 },
                 {
@@ -322,6 +322,13 @@ def adapters(cfg: AppConfig, base: str, default_voice: str = "") -> list[dict]:
             ],
             "config": dict(openai),
             "body": _tts_body(default_voice),
+            "plugin": {
+                "name": traeplugin.SKILL_NAME,
+                "install_url": base + "/v1/pet/trae/install",
+                "download_url": base + "/v1/pet/trae/plugin.zip",
+                "dir": str(traeplugin.skill_dir()),
+                "speak": str(traeplugin.runtime_dir() / "speak.py"),
+            },
             "endpoints": endpoints,
         },
         {
@@ -415,6 +422,12 @@ def adapters(cfg: AppConfig, base: str, default_voice: str = "") -> list[dict]:
             "toggle_url": base + "/v1/pet/speech",
             "preview_text": DEFAULT_SPEECH_TEXT,
         }
+    # 能装插件的接入方式都带上插件包描述：接入页据此显示「安装 / 下载」
+    package_targets = {"openai": "openai", "vpet": "vpet", "generic": "generic", "coopanion": "coopanion"}
+    for item in items:
+        target = package_targets.get(item["id"])
+        if target and not item.get("plugin"):
+            item["plugin"] = petpack.describe(target, base)
     return items
 
 
@@ -445,10 +458,23 @@ def manifest(cfg: AppConfig, base: str, default_voice: str = "", voices: list[st
             "pet_tools": endpoints["pet_tools"],
         },
         "pet_tools": base + "/v1/pet/tools",
+        "pet_packages": {
+            "list": base + "/v1/pet/packages",
+            "install": base + "/v1/pet/package/install",
+            "download": base + "/v1/pet/package.zip?target=openai",
+            "targets": list(petpack.TARGET_IDS),
+            "note": "包内 install.py 在下载它的电脑上自动探测本机 TTS 地址、必要时拉起服务并试播",
+        },
+        "trae_plugin": {
+            "install": base + "/v1/pet/trae/install",
+            "download": base + "/v1/pet/trae/plugin.zip",
+            "skill": traeplugin.SKILL_NAME,
+            "note": "Trae 宠物没有语音输出设置；安装技能后由助手在客户端调用本机 TTS 播放",
+        },
         "speech_output": {
             "toggle_url": base + "/v1/pet/speech",
             "enabled": sorted(adapter for adapter, value in speech_all(cfg).items() if value),
-            "note": "GET 查开关，POST {adapter, enabled} 切换；开启后 /v1/pet/event 默认播放",
+            "note": "GET 查开关，POST {adapter, enabled} 切换；只控制服务端事件播放，不给桌宠安装语音能力",
         },
         "headers": {
             "backend": "X-Voiceforge-Backend",

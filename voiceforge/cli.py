@@ -9,7 +9,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import __version__, audio, catalog, clone as clone_mod, fx, importer, installer, packs, presets, speech, voicefx
+from . import __version__, audio, catalog, clone as clone_mod, fx, importer, installer, packs, petpack, presets, speech, voicefx
 from . import asr as asr_mod
 from .backends.edge import EdgeTtsBackend
 from .catalog import CatalogError
@@ -192,6 +192,16 @@ def cmd_install(args) -> int:
         print(f"   {vpet['path']}" + (f"（备份 {vpet.get('backup')}）" if vpet.get("backup") else ""))
         if not vpet.get("ok"):
             print(f"   {vpet.get('message', '')}")
+    if result.get("trae_plugin"):
+        trae = result["trae_plugin"]
+        print(f"   Trae 宠物语音技能：{trae['path']}")
+        print(f"   本机 TTS 地址：{trae['base_url']}（音色 {trae['voice'] or '默认'}）")
+        print(f"   {trae.get('hint', '')}")
+    if result.get("package") and not result.get("trae_plugin"):
+        package = result["package"]
+        print(f"   语音插件：{package['dir']}")
+        print(f"   直接念一句：py -3 {package['speak']} \"主人，我回来啦\"")
+        print(f"   {package.get('hint', '')}")
     print(f"   目标插件：{installer.PLUGIN_TITLES.get(args.plugin, args.plugin)}")
     print("④ ASR 引导（语音输入）：")
     for line in result["asr_guide"]:
@@ -352,6 +362,33 @@ def cmd_packs(args) -> int:
         if item.get("note"):
             print(f"  {item['note']}")
     print("下载后建档案：voiceforge import --name 角色 --model xxx.pth --index xxx.index --yes-rights")
+    return 0
+
+
+def cmd_package(args) -> int:
+    """把某个目标的宠物语音插件包导出成目录：GitHub 上的 packages/ 也用它生成。"""
+    cfg = _load(args)
+    base = args.base_url or installer.base_url(cfg)
+    voice = args.voice or installer.first_voice(cfg)
+    out = Path(args.out) if args.out else Path(cfg.data_dir).expanduser() / "packages" / args.target
+    # 仓库里的占位包不写本机项目路径；本机自用默认指向当前仓库，服务没跑时能直接拉起
+    project_dir = args.project_dir
+    if project_dir is None:
+        project_dir = str(Path(__file__).resolve().parents[1])
+    out.mkdir(parents=True, exist_ok=True)
+    files = petpack.package_files(
+        args.target,
+        base,
+        cfg.server.token or "voiceforge",
+        voice,
+        project_dir,
+    )
+    for name, content in files.items():
+        path = out / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
+        print(str(path))
+    print(f"目标：{petpack.TARGETS[args.target]['title']}  TTS 地址：{base}  音色：{voice or '默认'}")
     return 0
 
 
@@ -645,7 +682,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     install = common("install", "安装插件：拉起服务与引擎，并按桌宠生成接入配置")
     install.add_argument("--plugin", choices=list(installer.PLUGINS), default="vpet")
-    install.add_argument("--apply", action="store_true", help="直接改写 VPetTTS 的 settings.json")
+    install.add_argument(
+        "--apply",
+        action="store_true",
+        help="写入插件：VPetTTS 改 settings.json；Trae 装技能；其余目标写 ~/.voiceforge/adapters/<target>",
+    )
     install.add_argument("--voice", default="", help="写进插件的音色 id，留空用第一个音色")
     install.add_argument("--wait-engines", type=float, default=20.0, help="等引擎就绪的秒数")
     install.add_argument(
@@ -656,6 +697,18 @@ def build_parser() -> argparse.ArgumentParser:
     )
     install.add_argument("--yes-rights", action="store_true", help="确认拥有预设音色的使用权")
     install.set_defaults(func=cmd_install)
+
+    package_parser = common("package", "导出宠物语音插件包目录（openai/vpet/my-neuro/coopanion/generic/trae）")
+    package_parser.add_argument("--target", choices=list(petpack.TARGET_IDS), default="openai")
+    package_parser.add_argument("--out", default="", help="输出目录，默认 data/packages/<target>")
+    package_parser.add_argument("--base-url", default="", help="写进包的 TTS 地址，默认用配置里的监听地址")
+    package_parser.add_argument("--voice", default="", help="默认音色 id，留空用第一个音色")
+    package_parser.add_argument(
+        "--project-dir",
+        default=None,
+        help="写进 config.json 的项目目录（服务没跑时用于拉起）；传空字符串表示不写",
+    )
+    package_parser.set_defaults(func=cmd_package)
 
     asr_parser = common("asr", "ASR 语音识别：引导启用本地 SenseVoice")
     asr_parser.add_argument("action", choices=["status", "enable", "disable"])

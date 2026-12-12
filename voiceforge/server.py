@@ -16,7 +16,7 @@ import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import audio, clone, compat, importer, matcher, murmur, packs, pets, petbridge, speech, voicefx
+from . import audio, clone, compat, importer, matcher, murmur, packs, pets, petpack, petbridge, speech, traeplugin, voicefx
 from . import __version__
 from . import asr as asr_mod
 from .backends import SynthEngine
@@ -74,7 +74,12 @@ HELP = {
         "GET /v1/pet/tools": "CC Switch 16 个 AI 工具 + 常见桌宠的接入矩阵",
         "POST /v1/pet/event": "通用宠物事件：{tool,event,text,voice,play}，返回台词与音频元数据",
         "POST /v1/pet/hook/{tool}": "Hook/notify 入口：接受原始事件 JSON，自动选台词并播放",
-        "GET/POST /v1/pet/speech": "接入方式的语音输出开关：GET 查状态，POST {adapter, enabled} 切换并试播",
+        "GET/POST /v1/pet/speech": "接入方式的服务端默认播放开关：GET 查状态，POST {adapter, enabled} 切换并试播",
+        "GET /v1/pet/trae/plugin.zip": "下载 Trae 宠物语音技能包（SKILL.md + speak.py + 本机 TTS 地址）",
+        "POST /v1/pet/trae/install": "把 Trae 宠物语音技能装进 ~/.trae-cn/skills，写入本机 TTS 地址并打开默认播放",
+        "GET /v1/pet/packages": "通用宠物语音插件包清单：openai / vpet / my-neuro / coopanion / generic / trae",
+        "GET /v1/pet/package.zip": "下载指定目标的插件包 ?target=openai；包内 install.py 会在下载它的电脑上自动匹配 TTS 地址",
+        "POST /v1/pet/package/install": "把目标装到本机：{target,voice}；Trae 写技能、VPet 改 settings.json、其余写 ~/.voiceforge/adapters",
         "GET /v1/engines": "GPT-SoVITS / RVC 进程状态",
         "POST /v1/engines/start": "拉起 GPT-SoVITS(5000) 与 RVC(9881)：{names?,wait?}",
         "POST /v1/engines/stop": "结束本项目拉起的引擎进程",
@@ -410,6 +415,21 @@ def make_handler(app: App):
             if seg == ["v1", "pet", "speech"] and method in ("GET", "POST"):
                 self._pet_speech()
                 return
+            if seg == ["v1", "pet", "trae", "plugin.zip"] and method == "GET":
+                self._trae_plugin_zip()
+                return
+            if seg == ["v1", "pet", "trae", "install"] and method == "POST":
+                self._trae_plugin_install()
+                return
+            if seg == ["v1", "pet", "packages"] and method == "GET":
+                self._pet_packages()
+                return
+            if seg == ["v1", "pet", "package.zip"] and method == "GET":
+                self._pet_package_zip(query)
+                return
+            if seg == ["v1", "pet", "package", "install"] and method == "POST":
+                self._pet_package_install()
+                return
             if len(seg) == 4 and seg[:3] == ["v1", "pet", "hook"] and method in ("GET", "POST"):
                 self._pet_hook(seg[3], query)
                 return
@@ -665,6 +685,87 @@ def make_handler(app: App):
             except OSError as exc:
                 raise VoiceError(f"语音输出开关写入失败：{exc}（检查 data 目录权限）") from exc
             self._json(payload)
+
+        # ---------- Trae 宠物语音技能 ----------
+
+        def _trae_plugin_zip(self) -> None:
+            """下载技能包：config.json 写本次请求 Host，换电脑后仍指向可用的 TTS 地址。"""
+            base = self._base_url()
+            voice = app.resolve_voice(None).id
+            project_dir = str(Path(__file__).resolve().parents[1])
+            data = traeplugin.zip_bytes(
+                base, app.cfg.server.token or "voiceforge", voice, project_dir
+            )
+            self._send(
+                200,
+                data,
+                "application/zip",
+                {"Content-Disposition": 'attachment; filename="voiceforge-pet-skill.zip"'},
+            )
+
+        def _trae_plugin_install(self) -> None:
+            """把技能装到本机 Trae 全局技能目录，并打开 trae 的服务端默认播放。"""
+            body = self._body_params()
+            voice = str(body.get("voice") or "") or app.resolve_voice(None).id
+            try:
+                result = traeplugin.install(app.cfg, self._base_url(), voice)
+            except OSError as exc:
+                raise VoiceError(f"技能写入失败：{exc}（检查 ~/.trae-cn/skills 目录权限）") from exc
+            try:
+                result["switches"] = pets.set_speech(app.cfg, "trae", True)
+            except OSError as exc:
+                raise VoiceError(f"语音开关写入失败：{exc}（检查 data 目录权限）") from exc
+            self._json(result)
+
+        # ---------- 通用宠物语音插件包 ----------
+
+        def _pet_packages(self) -> None:
+            """一份清单覆盖大多数桌宠：各自该填什么、从哪下载、装到哪。"""
+            base = self._base_url()
+            self._json(
+                {
+                    "data": petpack.packages(
+                        base, app.cfg.server.token or "voiceforge", app.resolve_voice(None).id
+                    ),
+                    "install_url": base + "/v1/pet/package/install",
+                    "download_url": base + "/v1/pet/package.zip?target=openai",
+                    "targets": list(petpack.TARGET_IDS),
+                }
+            )
+
+        def _pet_package_zip(self, query: dict) -> None:
+            """下载插件包：地址写本次请求的 Host；换电脑后 install.py 会重新探测本机地址。"""
+            base = self._base_url()
+            target = petpack.normalize(self._q(query, "target", "openai"))
+            voice = self._q(query, "voice", "") or app.resolve_voice(None).id
+            data = petpack.zip_bytes(
+                target,
+                base,
+                app.cfg.server.token or "voiceforge",
+                voice,
+                str(Path(__file__).resolve().parents[1]),
+            )
+            self._send(
+                200,
+                data,
+                "application/zip",
+                {"Content-Disposition": f'attachment; filename="voiceforge-pet-{target}.zip"'},
+            )
+
+        def _pet_package_install(self) -> None:
+            """装到本机：Trae 写技能目录、VPet 改 settings.json、其余写 ~/.voiceforge/adapters。"""
+            body = self._body_params()
+            target = petpack.normalize(str(body.get("target") or "openai"))
+            voice = str(body.get("voice") or "") or app.resolve_voice(None).id
+            try:
+                result = petpack.install(app.cfg, target, self._base_url(), voice)
+            except OSError as exc:
+                raise VoiceError(f"插件写入失败：{exc}（检查 ~/.voiceforge/adapters 目录权限）") from exc
+            try:
+                result["switches"] = pets.set_speech(app.cfg, petpack.speech_adapter(target), True)
+            except OSError as exc:
+                raise VoiceError(f"语音开关写入失败：{exc}（检查 data 目录权限）") from exc
+            self._json(result)
 
         # ---------- 语音识别（ASR 代理） ----------
 
