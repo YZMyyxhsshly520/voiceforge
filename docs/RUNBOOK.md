@@ -54,6 +54,8 @@ voiceforge serve --host 0.0.0.0 --port 8765 --token my-secret
 
 - 配置文件默认是当前目录的 `voiceforge.json`，不存在时自动生成。
 - 数据目录默认是当前目录下的 `data/`（音色档案在 `data/voices/`，临时文件在 `data/work/`）。
+- `asr.enabled: true` 时 ASR 也会随服务自动启动；设 `"auto_start": false` 则只允许手动启动。
+- 各引擎分别在自己的线程里启动，ASR 不会排在 GPT-SoVITS 模型加载后面。
 - 停止服务：在终端按 `Ctrl+C`；后台进程可用 `voiceforge services stop` 结束本项目拉起的引擎。
 - 首次运行建议先执行 `voiceforge doctor` 和 `voiceforge init`。
 
@@ -64,8 +66,9 @@ voiceforge serve --host 0.0.0.0 --port 8765 --token my-secret
 | 健康检查 | `http://127.0.0.1:8765/health` | `ok: true`，返回后端链路和引擎状态 |
 | 声音调试台 | `http://127.0.0.1:8765/ui` | 五个标签页正常显示 |
 | 接口清单 | `http://127.0.0.1:8765/v1/pet/manifest` | 返回 TTS/STT/克隆/转换地址 |
+| 工具矩阵 | `http://127.0.0.1:8765/v1/pet/tools` | 16 个 CC Switch 工具 + 常见桌宠的接入方式 |
 | 命令行自检 | `voiceforge doctor` | 打印引擎、ffmpeg、Edge、检索源状态 |
-| 单元测试 | `python -m unittest discover -s tests -v` | 全部通过（当前 110 项） |
+| 单元测试 | `python -m unittest discover -s tests -v` | 全部通过（当前 125 项） |
 
 最小合成请求：
 
@@ -84,7 +87,7 @@ curl.exe -X POST http://127.0.0.1:8765/v1/audio/speech `
 |---|---|---|---|
 | GPT-SoVITS | 5000 | `voiceforge services start --name gptsovits` | 参考音频零样本合成 |
 | RVC | 9881 | `voiceforge services start --name rvc` | 音色转换 |
-| SenseVoice ASR | 9883 | `voiceforge asr enable --yes` | 语音识别 |
+| SenseVoice ASR | 9883 | `voiceforge asr enable --yes`，之后随 `voiceforge serve` 自动启动 | 语音识别、参考音色转换 |
 
 常用命令：
 
@@ -110,9 +113,9 @@ curl.exe -X POST http://127.0.0.1:8765/v1/engines/start `
 
 打开 `http://127.0.0.1:8765/ui`，五个功能区：
 
-1. **合成调试**：文本、音色、语气、情绪、语速、音高、音量、情绪强度、口语填充、变声器；试听后显示后端、情绪、分句和词级时间戳数量。
-2. **音色克隆**：上传 3–10 秒参考音频建档；有 RVC 权重时可同时上传 `.pth`/`.index`；也可以按角色名检索后建档。
-3. **音色转换**：上传源音频，选择带 RVC 权重的目标音色，调 pitch/索引占比/清辅音保护。
+1. **合成调试**：文本、音色、语气、情绪、语速、音高、音量、情绪强度、口语填充、变声器；选中情绪后可拖动语速/音量/停顿/音高四个滑块，点「试听此情绪」单独试听，参数随请求发送。
+2. **音色克隆**：拖拽或点击上传 3–10 秒参考音频即可，名称留空会自动用文件名；页面用 `/v1/voices/match` 提示本地已存在的同名 RVC 权重并自动复用。角色描述、5 个预设、参考文本和手动 `.pth`/`.index` 收在「高级选项」里。
+3. **音色转换**：上传源音频，选目标音色；有 RVC 权重直接换声，只有参考音频时页面会提示将走「语音识别 → 参考音色合成」，转换完成后显示实际模式和识别文本。
 4. **语音识别**：上传音频转文字，可一键送回合成调试。
 5. **接入 AI 宠物**：查看 Trae、VPet、通用桌宠的配置和接口地址，可一键复制。
 
@@ -140,7 +143,26 @@ voiceforge install --plugin vpet --apply
 # BaseUrl = http://127.0.0.1:8765/v1
 ```
 
-完整清单：`GET /v1/pet/adapters`（openai / trae / vpet / generic / coopanion）。
+完整清单：`GET /v1/pet/adapters`（openai / trae / cc-switch / vpet / generic / coopanion）。
+
+### CC Switch 管理的多工具
+
+CC Switch 没有统一宠物 API，服务通过各工具自己的 Hook/插件/MCP 接入：
+
+```powershell
+# 查看 16 个工具 + 常见桌宠的接入矩阵
+curl.exe http://127.0.0.1:8765/v1/pet/tools
+
+# Claude Code / Codex 等 Hook：原始 JSON 进，语音出
+echo '{\"hook_event_name\":\"Stop\"}' | voiceforge hook claude-code
+
+# 自定义事件
+curl.exe -X POST http://127.0.0.1:8765/v1/pet/event `
+  -H "Content-Type: application/json" `
+  -d '{\"tool\":\"opencode\",\"event\":\"done\",\"play\":true}'
+```
+
+`/v1/pet/hook/{tool}` 默认播放，测试时加 `?play=0`；服务在远端时用 `audio=true` 取回 base64 音频。各工具配置片段见 [PETS.md](PETS.md)。
 
 ## 8. 常用运维
 
@@ -154,6 +176,7 @@ voiceforge changer child          # 切换默认变声器
 voiceforge clone "角色名" --yes-rights
 voiceforge import --name 角色 --reference ref.wav --yes-rights
 voiceforge export 角色 -o role.zip
+voiceforge hook codex --event done   # AI 工具 Hook 桥接
 ```
 
 配置优先级：
@@ -176,9 +199,11 @@ voiceforge export 角色 -o role.zip
 | 全是提示音（backend=mock） | 看 `X-Voiceforge-Note`；先确认 `edge: true` 或本地引擎已启动 |
 | 页面打不开 | 确认服务已启动、端口未被占用、防火墙允许本机访问 |
 | 浏览器请求 401 | 服务端设了 token，在页面顶部填写，或请求加 `Authorization: Bearer <token>` |
-| 识别失败 | `voiceforge asr enable --yes`；首次会下载 SenseVoice 模型 |
-| 转换失败 | `voiceforge services start --name rvc`；确认目标音色有 `.pth` |
+| 识别失败 | `voiceforge asr enable --yes`；首次会下载 SenseVoice 模型；`/health` 里 `asr.reachable` 应为 `true` |
+| 转换失败 | `voiceforge services start --name rvc`；确认目标音色有 `.pth`，或该音色带参考音频（会自动走识别 + 参考音色合成） |
+| 参考音色转换返回 503 | ASR 未启动：看 `/health` 的 `engines.asr`，必要时 `POST /v1/engines/start {"names":["asr"]}` |
 | 切换变声器不生效 | 关闭桌宠的 TTS 缓存（VPet 用 `--apply` 会自动关闭） |
+| Hook 接了但没声音 | 确认 Hook URL 带 `?play=1`；看响应里的 `played`；远端服务用 `audio=true` 取音频 |
 | 声音发闷 | 使用 `crisp` 变声器；确认 ffmpeg 可用 |
 | 端口被占用 | `voiceforge serve --port 8766`，或结束占用进程 |
 

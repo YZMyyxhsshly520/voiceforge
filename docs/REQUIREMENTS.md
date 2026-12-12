@@ -22,9 +22,16 @@
 | R11 | 插件接口能接入大部分桌宠 | OpenAI TTS、通用 `/tts`、Azure SSML、ElevenLabs、`/voice` 列表、CORS | `tests/test_http.py`、`tests/test_compat.py` | ✅ |
 | R12 | 项目重命名为合适名称 | 仓库/包名 `voiceforge`；CLI、README、架构文档同步 | `git log`、CI | ✅ |
 | R13 | 接入 AI 宠物（如 Trae），并提供声音调试页面 | `pets.py` + `/v1/pet/manifest` + `/v1/pet/adapters`；`web/` 调试台 `/ui` | `tests/test_http.py`、浏览器实测、`adapters/trae-pet.json` | ⚠️ |
-| R14 | 调试页支持音色克隆、音色转换、语音识别 | `/v1/voices/import/upload`、`/v1/voices/clone`、`/convert`、`/v1/audio/transcriptions` | 真实 RVC 转换、SenseVoice 识别、参考音频建档 | ✅ |
-| R15 | 增加更多音色和情绪参数 | 17 种情绪、11 种语气、14 个 Edge 中文音色、12 种变声器；`GET /v1/emotions` | `tests/test_http.py`、`tests/test_stream.py`、`tests/test_voicefx.py` | ✅ |
+| R14 | 调试页支持音色克隆、音色转换、语音识别 | `/v1/voices/import/upload`、`/v1/voices/clone`、`/convert`、`/v1/audio/transcriptions`；克隆页含拖拽/波形/预设/结果卡 | 浏览器实测、真实 RVC 转换、SenseVoice 识别、参考音频建档 | ✅ |
+| R15 | 增加更多音色和情绪参数 | 17 种情绪、11 种语气、14 个 Edge 中文音色、12 种变声器；`GET /v1/emotions`；情绪参数可微调 | `tests/test_http.py`、`tests/test_stream.py`、`tests/test_voicefx.py`、浏览器实测 | ✅ |
 | R16 | 完善架构图、README、运行说明、需求对照、测试记录 | `docs/ARCHITECTURE.md`、`docs/RUNBOOK.md`、`docs/REQUIREMENTS.md`、`docs/TEST-REPORT.md`、`README.md` | 文档链接检查 + 全量测试 | ✅ |
+| R17 | 接口适用于 CC Switch 中所有/大部分 AI 的宠物形态 | `petbridge.py` 通用事件桥；`/v1/pet/hook/{tool}`、`/v1/pet/event`、`/v1/pet/tools`；20 个工具矩阵 | `tests/test_petbridge.py`、`tests/test_http.py`、真实 Hook 请求 | ✅ |
+| R18 | 调试页提供音色克隆与情绪参数的可视化配置 | 克隆拖拽区/波形/角色预设/RVC 开关/结果卡；情绪四滑块 + 单独试听 + `emotion_params` 后端支持 | 浏览器实测、`test_emotion_params_override_prosody`、`test_plan_accepts_emotion_params` | ✅ |
+| R19 | ASR 随主服务自动启动，并写入程序默认行为 | `AsrConfig.auto_start`；`AppConfig.__post_init__` 同步 `engines["asr"]`；`cli._autostart_engines` 每引擎独立线程启动 | `tests/test_asr_presets.py::AsrAutoStartTest`、重启服务后 `/health` 显示 `engines.asr.state=running`、`asr.reachable=true` | ✅ |
+| R20 | 克隆页简化：放入音频即自动配置可复用的 RVC 权重 | `GET /v1/voices/match` 匹配已有档案；上传带 `reuse=<id>` 时服务端复制 `.pth`/`.index`；名称留空用文件名；手动权重收进「高级选项」 | `tests/test_http.py::test_voice_match_and_reuse_rvc`、浏览器实测 | ✅ |
+| R21 | 音色转换支持直接走参考音频克隆 | `/convert` 无 RVC 权重时 `_reference_convert`：ASR 转写 → 用参考音色合成；RVC 不可用也回退；响应头 `X-Voiceforge-Convert-Mode` / `X-Voiceforge-Transcript` | `tests/test_http.py::test_convert_reference_voice_uses_asr`、真实 `/convert` 返回 `reference` 模式（识别文本正确） | ✅ |
+
+> R19 说明：ASR 的启用开关是 `asr.enabled`，写入配置后 `voiceforge serve` 会自动拉起；`auto_start=false` 时只允许手动启动。RVC 权重无法从一段音频即时训练，R20 的“自动配置”是自动匹配并复用已有权重，未命中则建参考音频档案，由 R21 负责转换。
 
 > R13 说明：Trae 官方宠物暂未开放自定义 TTS 输出接口，因此按「OpenAI 兼容地址 → TRAE Work + Skill/Hooks 调本地 HTTP → STT 语音输入」三种方式接入；不改动 Trae 本体，也不假设不存在的插件 API。
 
@@ -37,9 +44,10 @@
 | Azure SSML | `POST /cognitiveservices/v1` | `server.py::_azure_tts` |
 | ElevenLabs | `POST /v1/text-to-speech/{id}` | `server.py::_elevenlabs_tts` |
 | 音色列表 | `GET /v1/voices`、`/voice`、`/voices` | `server.py::_voices`、`_compat_voices` |
-| 参考音频/权重建档 | `POST /v1/voices/import`、`/v1/voices/import/upload` | `importer.py` |
+| 参考音频/权重建档 | `POST /v1/voices/import`、`/v1/voices/import/upload`（`reuse=<id>` 复用权重） | `importer.py`、`server.py::_import_upload` |
+| 音色匹配 | `GET /v1/voices/match?q=` | `matcher.py::rank_profiles`、`server.py::_voices` |
 | 角色名克隆 | `POST /v1/voices/clone`、`GET /v1/voices/search` | `clone.py` |
-| 音色转换 | `POST /convert` | `server.py::_convert`、`backends/rvc.py` |
+| 音色转换 | `POST /convert`（RVC；无权重时 ASR→参考音色） | `server.py::_convert`、`_reference_convert`、`backends/rvc.py` |
 | 语音识别 | `POST /v1/audio/transcriptions` | `asr.py::proxy_transcribe` |
 | 情绪参数目录 | `GET /v1/emotions` | `emotion.py`、`server.py` |
 | 语气预设 | `GET /v1/personas` | `speech.py` |
@@ -47,6 +55,9 @@
 | 变声器 | `GET /v1/voice-changers` | `voicefx.py` |
 | 自言自语 | `GET/POST /v1/pet/murmur` | `murmur.py` |
 | AI 宠物接入 | `GET /v1/pet/manifest`、`GET /v1/pet/adapters` | `pets.py` |
+| 多工具宠物矩阵 | `GET /v1/pet/tools` | `pets.py::tool_matrix` |
+| 通用宠物事件 | `POST /v1/pet/event` | `petbridge.py`、`server.py::_pet_event` |
+| Hook/notify 桥接 | `POST /v1/pet/hook/{tool}` | `petbridge.py`、`server.py::_pet_hook` |
 | 调试页面 | `GET /ui` | `voiceforge/web/` |
 
 ## 3. 非功能需求
@@ -58,4 +69,5 @@
 | 本地性 | 默认只监听本机 | 默认 `127.0.0.1:8765`；局域网访问可配 token |
 | 安全 | 写操作可控 | `server.token` 开启后写请求校验 Bearer token |
 | 可维护性 | 模块边界清晰 | `server / compat / engine / emotion / speech / voicefx / pets / web` 分层 |
-| 可测试性 | 不依赖模型即可测 | mock 后端 + 临时数据目录，110 项测试无网络/权重依赖 |
+| 可测试性 | 不依赖模型即可测 | mock 后端 + 临时数据目录，125 项测试无网络/权重依赖 |
+| 引擎启动 | 主服务一个命令拉起全部本地引擎 | `voiceforge serve` 按 `engine.enabled/autostart` 并发拉起，ASR 不被 GPT-SoVITS 阻塞 |

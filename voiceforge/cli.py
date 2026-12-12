@@ -62,10 +62,25 @@ def cmd_init(args) -> int:
 
 
 def _autostart_engines(manager: ServiceManager) -> None:
-    """后台线程里拉起引擎，避免 GPT-SoVITS 加载模型把 HTTP 服务堵住。"""
+    """后台线程里拉起引擎，避免 GPT-SoVITS 加载模型把 HTTP 服务堵住。
+
+    每个引擎各用一个线程：ASR 只加载一个小模型，不该排在 GPT-SoVITS 后面等。
+    """
     try:
-        for item in manager.start(wait=True):
-            print(f"  [引擎] {item['name']} {item['state']}：{item.get('message', '')}", flush=True)
+        threads = []
+        for name in manager.names():
+            def boot(engine: str = name) -> None:
+                try:
+                    for item in manager.start([engine], wait=True):
+                        print(f"  [引擎] {item['name']} {item['state']}：{item.get('message', '')}", flush=True)
+                except Exception as exc:  # noqa: BLE001 单个引擎失败不影响其他引擎
+                    print(f"  [引擎] {engine} 自动启动出错：{exc}", flush=True)
+
+            thread = threading.Thread(target=boot, daemon=True)
+            thread.start()
+            threads.append(thread)
+        for thread in threads:
+            thread.join()
     except Exception as exc:  # noqa: BLE001 自启失败不影响 TTS 服务
         print(f"  [引擎] 自动启动出错：{exc}", flush=True)
 
@@ -236,6 +251,55 @@ def cmd_voices(args) -> int:
     for profile in profiles:
         _print_profile(profile)
     return 0
+
+
+def cmd_hook(args) -> int:
+    """给 Claude Code / Codex 等 AI 工具的 hook/notify 用：stdin 或参数进，语音出。"""
+    import urllib.error
+    import urllib.parse
+    import urllib.request
+
+    cfg = _load(args)
+    raw = ""
+    if args.payload:
+        raw = args.payload
+    elif args.extra:
+        raw = " ".join(args.extra)
+    elif not sys.stdin.isatty():
+        raw = sys.stdin.read()
+    payload = {}
+    if raw.strip():
+        try:
+            payload = json.loads(raw)
+        except json.JSONDecodeError:
+            payload = {"text": raw.strip()}
+    if not isinstance(payload, dict):
+        payload = {"text": str(payload)}
+    if args.text:
+        payload["text"] = args.text
+    if args.event:
+        payload["event"] = args.event
+    payload["play"] = bool(args.play)
+    if getattr(args, "voice", None):
+        payload["voice"] = args.voice
+
+    host = cfg.server.host if cfg.server.host not in ("0.0.0.0", "::") else "127.0.0.1"
+    url = f"http://{host}:{cfg.server.port}/v1/pet/hook/{urllib.parse.quote(args.tool)}"
+    if cfg.server.token:
+        url += "?token=" + urllib.parse.quote(cfg.server.token)
+    request = urllib.request.Request(
+        url,
+        data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=60) as response:
+            print(response.read().decode("utf-8"))
+        return 0
+    except urllib.error.URLError as exc:
+        print(f"voiceforge hook 失败：{exc}（先运行 voiceforge serve）", file=sys.stderr)
+        return 1
 
 
 def cmd_doctor(args) -> int:
@@ -561,6 +625,16 @@ def build_parser() -> argparse.ArgumentParser:
     serve_parser.add_argument("--token", default="", help="设置后写操作需要 Bearer token")
     serve_parser.add_argument("--no-engines", action="store_true", help="不自动启动 GPT-SoVITS / RVC")
     serve_parser.set_defaults(func=cmd_serve)
+
+    hook = common("hook", "AI 工具 hook/notify 入口：读 stdin 或参数里的 JSON，合成并播放")
+    hook.add_argument("tool", nargs="?", default="generic", help="claude-code / codex / opencode …")
+    hook.add_argument("--text", default="", help="直接指定台词，不传则按事件生成")
+    hook.add_argument("--event", default="", help="done / error / notification / idle …")
+    hook.add_argument("--payload", default="", help="事件 JSON；不填则读 stdin 或位置参数")
+    hook.add_argument("extra", nargs="*", help="工具通过参数传入的事件 JSON")
+    hook.add_argument("--play", action=argparse.BooleanOptionalAction, default=True)
+    hook.add_argument("--voice", default="", help="指定音色 id")
+    hook.set_defaults(func=cmd_hook)
 
     services = common("services", "管理 GPT-SoVITS(5000) / RVC(9881) 进程")
     services.add_argument("action", choices=["status", "start", "stop", "restart"])

@@ -5,6 +5,8 @@ const state = {
   voices: [],
   edge: [],
   searchQuery: '',
+  cloneMatch: '',
+  cloneMatchRvc: false,
 };
 
 const $ = (selector, root = document) => root.querySelector(selector);
@@ -119,15 +121,38 @@ function fillVoiceOptions(select, current) {
 
 function fillConvertOptions(current) {
   const select = $('#convert-voice');
-  const usable = state.voices.filter((voice) => voice.kind === 'rvc' || voice.files?.model_pth);
+  const usable = state.voices.filter(
+    (voice) => voice.ready && (voice.files?.model_pth || voice.files?.ref_audio),
+  );
   select.innerHTML =
-    '<option value="">选择带 RVC 权重的音色</option>' +
+    '<option value="">选择目标音色（RVC 或参考音色）</option>' +
     usable
-      .map((voice) => `<option value="${esc(voice.id)}">${esc(voice.name)} · ${esc(voice.kind || 'rvc')}</option>`)
+      .map((voice) => {
+        const mode = voice.files?.model_pth ? 'RVC' : '参考音频';
+        return `<option value="${esc(voice.id)}" data-mode="${mode}">${esc(voice.name)} · ${mode}</option>`;
+      })
       .join('');
   if (current && Array.from(select.options).some((option) => option.value === current)) {
     select.value = current;
   }
+  updateConvertMode();
+}
+
+function updateConvertMode() {
+  const select = $('#convert-voice');
+  const option = select.options[select.selectedIndex];
+  const box = $('#convert-mode');
+  if (!option || !option.value) {
+    box.hidden = true;
+    return;
+  }
+  const mode = option.dataset.mode || 'RVC';
+  box.hidden = false;
+  box.className = 'result';
+  box.textContent =
+    mode === 'RVC'
+      ? `将使用 RVC 权重换声：${option.textContent}`
+      : `该音色没有 RVC 权重，将自动走「语音识别 → 参考音色合成」：${option.textContent}`;
 }
 
 function renderVoiceList() {
@@ -143,6 +168,11 @@ function renderVoiceList() {
         <div class="name">${esc(voice.name)}</div>
         <div class="sub">${esc(voice.character || '无描述')} · ${esc(voice.id)}</div>
         <div class="sub">${voice.ready ? '可用' : '未就绪'}${voice.files?.ref_audio ? ' · 有参考音频' : ''}${voice.files?.model_pth ? ' · 有 RVC 权重' : ''}</div>
+        <div class="voice-actions">
+          <button type="button" class="ghost small" data-voice-action="preview" data-voice-id="${esc(voice.id)}">试听</button>
+          <button type="button" class="ghost small" data-voice-action="use" data-voice-id="${esc(voice.id)}">合成</button>
+          <button type="button" class="ghost small" data-voice-action="delete" data-voice-id="${esc(voice.id)}">删除</button>
+        </div>
       </li>`
     )
     .join('');
@@ -199,23 +229,173 @@ async function loadSpeechOptions() {
         .map((item) => `<option value="${esc(item.id)}">${esc(item.id)} · ${esc(item.label)}</option>`)
         .join('');
     if (emotionCurrent) emotionSelect.value = emotionCurrent;
-    renderEmotionMeta();
+    syncEmotionEditor();
   } catch (_) {
     /* 读取失败时保留 HTML 里的静态选项 */
   }
 }
 
+const EMOTION_STORE_KEY = 'voiceforge.emotionParams.v2';
+const emotionOverrides = (() => {
+  try {
+    return JSON.parse(localStorage.getItem(EMOTION_STORE_KEY) || '{}') || {};
+  } catch (_) {
+    return {};
+  }
+})();
+
+function emotionBase(id) {
+  const item = emotionStyles.get(id || 'neutral') || {};
+  return {
+    speed: Number(item.speed ?? 1),
+    gain: Number(item.gain ?? 1),
+    pause: Number(item.pause ?? 1),
+    pitch: Number(item.pitch ?? 0),
+  };
+}
+
+function emotionValues(id) {
+  return { ...emotionBase(id), ...(emotionOverrides[id] || {}) };
+}
+
+function customEmotionParams(id) {
+  const custom = emotionOverrides[id];
+  if (!custom) return null;
+  const base = emotionBase(id);
+  const changed = ['speed', 'gain', 'pause', 'pitch'].some(
+    (key) => Number(custom[key]) !== undefined && Math.abs(Number(custom[key]) - base[key]) > 1e-6
+  );
+  return changed ? { ...base, ...custom } : null;
+}
+
+function readEmotionSliders() {
+  return {
+    speed: Number(Number($('#e-speed').value).toFixed(2)),
+    gain: Number(Number($('#e-gain').value).toFixed(2)),
+    pause: Number(Number($('#e-pause').value).toFixed(2)),
+    pitch: Number(Number($('#e-pitch').value).toFixed(2)),
+  };
+}
+
+function saveEmotionOverrides() {
+  try {
+    localStorage.setItem(EMOTION_STORE_KEY, JSON.stringify(emotionOverrides));
+  } catch (_) {
+    /* 隐私模式下 localStorage 可能不可用 */
+  }
+}
+
+let syncingEmotion = false;
+
+function setEditorSliders(values) {
+  syncingEmotion = true;
+  try {
+    $('#e-speed').value = values.speed;
+    $('#e-gain').value = values.gain;
+    $('#e-pause').value = values.pause;
+    $('#e-pitch').value = values.pitch;
+    ['#e-speed', '#e-gain', '#e-pause', '#e-pitch'].forEach((selector) => {
+      $(selector).dispatchEvent(new Event('input'));
+    });
+  } finally {
+    syncingEmotion = false;
+  }
+}
+
+function syncEmotionEditor() {
+  const id = $('#synth-emotion').value;
+  const enabled = Boolean(id);
+  $$('#emotion-editor input[type="range"]').forEach((input) => { input.disabled = !enabled; });
+  $('#emotion-reset').disabled = !enabled;
+  $('#emotion-preview').disabled = !enabled;
+  $('#emotion-editor-hint').textContent = enabled
+    ? `当前 ${id}：微调后合成会随请求发送`
+    : '自动检测时按文本判断；选择一种情绪后可微调';
+  if (enabled) {
+    setEditorSliders(emotionValues(id));
+  } else {
+    setEditorSliders({ speed: 1, gain: 1, pause: 1, pitch: 0 });
+  }
+  renderEmotionMeta();
+}
+
 function renderEmotionMeta() {
-  const item = emotionStyles.get($('#synth-emotion').value);
+  const id = $('#synth-emotion').value;
   const box = $('#emotion-meta');
-  if (!item) {
-    box.innerHTML = '';
+  if (!id) {
+    box.innerHTML = '<span class="chip muted">自动检测：按文本语气选择情绪</span>';
     return;
   }
-  const sign = item.pitch > 0 ? '+' : '';
+  const base = emotionBase(id);
+  const values = emotionValues(id);
+  const changed = ['speed', 'gain', 'pause', 'pitch'].some((key) => Math.abs(values[key] - base[key]) > 1e-6);
+  const sign = values.pitch > 0 ? '+' : '';
   box.innerHTML =
-    `<span class="chip muted">情绪参数：语速 ×${item.speed} · 音量 ×${item.gain} · ` +
-    `停顿 ×${item.pause} · 音高 ${sign}${item.pitch}</span>`;
+    `<span class="chip muted">情绪参数：语速 ×${values.speed.toFixed(2)} · 音量 ×${values.gain.toFixed(2)} · ` +
+    `停顿 ×${values.pause.toFixed(2)} · 音高 ${sign}${values.pitch.toFixed(2)}</span>` +
+    (changed ? '<span class="chip">已微调</span>' : '');
+}
+
+function onEmotionSlider() {
+  if (syncingEmotion) return;
+  const id = $('#synth-emotion').value;
+  if (!id) return;
+  emotionOverrides[id] = readEmotionSliders();
+  saveEmotionOverrides();
+  renderEmotionMeta();
+}
+
+function resetEmotionParams() {
+  const id = $('#synth-emotion').value;
+  if (!id) return;
+  delete emotionOverrides[id];
+  saveEmotionOverrides();
+  syncEmotionEditor();
+  toast(`已恢复 ${id} 的默认情绪参数`);
+}
+
+async function previewEmotion() {
+  const id = $('#synth-emotion').value;
+  if (!id) return toast('先选一种情绪');
+  const button = $('#emotion-preview');
+  const body = {
+    input: $('#synth-text').value.trim() || '今天也要一起加油呀。',
+    emotion: id,
+    emotion_strength: Number($('#synth-emotion-strength').value),
+    response_format: 'wav',
+  };
+  const custom = customEmotionParams(id);
+  if (custom) body.emotion_params = { [id]: custom };
+  const voice = $('#synth-voice').value;
+  const persona = $('#synth-persona').value;
+  const changer = $('#synth-changer').value;
+  if (voice) body.voice = voice;
+  if (persona) body.persona = persona;
+  if (changer) body.voice_changer = changer;
+
+  setBusy(button, true, '试听中…');
+  $('#emotion-preview-meta').innerHTML = '';
+  try {
+    const response = await api('/v1/audio/speech', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    const blob = await response.blob();
+    attachAudio($('#emotion-preview-audio'), blob, null, '');
+    const meta = [
+      ['后端', headerText(response.headers, 'X-Voiceforge-Backend')],
+      ['情绪', headerText(response.headers, 'X-Voiceforge-Emotion')],
+      ['说明', headerText(response.headers, 'X-Voiceforge-Note')],
+    ].filter(([, value]) => value);
+    $('#emotion-preview-meta').innerHTML = meta
+      .map(([label, value]) => `<span class="chip muted">${esc(label)}：${esc(value)}</span>`)
+      .join('');
+  } catch (error) {
+    toast(error.message);
+  } finally {
+    setBusy(button, false);
+  }
 }
 
 /* ---------- 合成调试 ---------- */
@@ -247,7 +427,11 @@ async function synthesize() {
   const volume = Number($('#synth-volume').value);
   if (voice) body.voice = voice;
   if (persona) body.persona = persona;
-  if (emotion) body.emotion = emotion;
+  if (emotion) {
+    body.emotion = emotion;
+    const custom = customEmotionParams(emotion);
+    if (custom) body.emotion_params = { [emotion]: custom };
+  }
   if (changer) body.voice_changer = changer;
   if (pitch) body.pitch_shift = pitch;
   if (Math.abs(volume - 1) > 0.001) body.volume = volume;
@@ -282,14 +466,162 @@ async function synthesize() {
 
 /* ---------- 音色克隆 ---------- */
 
+function humanSize(bytes) {
+  if (bytes >= 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+  return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+}
+
+async function drawWave(file) {
+  const wave = $('#clone-wave');
+  wave.hidden = false;
+  wave.innerHTML = Array.from({ length: 24 }, () => '<span style="height:4px"></span>').join('');
+  const Context = window.AudioContext || window.webkitAudioContext;
+  if (!Context) return;
+  const context = new Context();
+  try {
+    const buffer = await context.decodeAudioData(await file.arrayBuffer());
+    const samples = buffer.getChannelData(0);
+    const bars = 56;
+    const step = Math.max(1, Math.floor(samples.length / bars));
+    const peaks = [];
+    for (let index = 0; index < bars; index += 1) {
+      let peak = 0;
+      const start = index * step;
+      for (let cursor = 0; cursor < step; cursor += 8) {
+        peak = Math.max(peak, Math.abs(samples[start + cursor] || 0));
+      }
+      peaks.push(peak);
+    }
+    const max = Math.max(...peaks, 0.001);
+    wave.innerHTML = peaks
+      .map((peak) => `<span style="height:${Math.max(2, Math.round((peak / max) * 38))}px"></span>`)
+      .join('');
+    $('#clone-file-info').textContent =
+      `${file.name} · ${buffer.duration.toFixed(1)} 秒 · ${humanSize(file.size)}`;
+  } catch (_) {
+    wave.hidden = true;
+  } finally {
+    context.close().catch(() => {});
+  }
+}
+
+async function matchCloneVoice(filename) {
+  const box = $('#clone-match');
+  state.cloneMatch = '';
+  state.cloneMatchRvc = false;
+  if (!filename) {
+    box.hidden = true;
+    return;
+  }
+  try {
+    const data = await (await api(`/v1/voices/match?q=${encodeURIComponent(filename)}`)).json();
+    const best = (data.data || [])[0];
+    box.hidden = false;
+    if (!best) {
+      box.className = 'result';
+      box.textContent = '未匹配到已有 RVC 权重，将直接用参考音频克隆；音色转换也可走参考音色模式。';
+      return;
+    }
+    state.cloneMatch = best.id;
+    state.cloneMatchRvc = Boolean(best.has_rvc);
+    if (best.has_rvc) {
+      box.className = 'result ok';
+      box.textContent = `已自动匹配 RVC 权重：${best.name}。建档时会复用该权重，音色转换可直接使用。`;
+      const select = $('#convert-voice');
+      if (Array.from(select.options).some((option) => option.value === best.id)) {
+        select.value = best.id;
+        updateConvertMode();
+      }
+    } else {
+      box.className = 'result';
+      box.textContent = `已匹配参考音色：${best.name}（没有 RVC 权重），将直接用参考音频克隆。`;
+    }
+  } catch (_) {
+    box.hidden = true;
+  }
+}
+
+async function cloneFileChanged() {
+  const file = $('#clone-audio').files[0];
+  const audio = $('#clone-preview');
+  const wave = $('#clone-wave');
+  if (!file) {
+    $('#clone-file-info').textContent = '3–10 秒干净人声 · wav / mp3 / m4a';
+    audio.hidden = true;
+    wave.hidden = true;
+    wave.innerHTML = '';
+    $('#clone-match').hidden = true;
+    state.cloneMatch = '';
+    state.cloneMatchRvc = false;
+    return;
+  }
+  $('#clone-file-info').textContent = `${file.name} · ${humanSize(file.size)}`;
+  if (!$('#clone-name').value.trim()) {
+    $('#clone-name').value = file.name.replace(/\.[^.]+$/, '').slice(0, 40);
+  }
+  if (audio.dataset.url) URL.revokeObjectURL(audio.dataset.url);
+  const url = URL.createObjectURL(file);
+  audio.dataset.url = url;
+  audio.src = url;
+  audio.hidden = false;
+  await drawWave(file);
+  await matchCloneVoice(file.name);
+}
+
+function renderCloneCard(profile) {
+  const card = $('#clone-card');
+  card.hidden = false;
+  card.innerHTML = `
+    <div class="clone-avatar">${esc((profile.name || '音').slice(0, 1))}</div>
+    <div>
+      <div class="name">${esc(profile.name)}</div>
+      <div class="sub">${esc(profile.character || '未填写描述')} · kind=${esc(profile.kind || 'profile')} · ${profile.ready ? '可用' : '未就绪'}</div>
+      <div class="sub">参考音频 ${profile.files?.ref_audio ? '✓' : '—'} · RVC 权重 ${profile.files?.model_pth ? '✓' : '—'} · ${esc(profile.id)}</div>
+    </div>
+    <div class="voice-actions">
+      <button type="button" class="ghost small" data-clone-use="${esc(profile.id)}">用这个音色合成</button>
+    </div>`;
+}
+
+async function previewVoice(id) {
+  try {
+    const text = $('#synth-text').value.trim() || '你好，很高兴认识你。';
+    const response = await api(`/v1/voices/${encodeURIComponent(id)}/preview?text=${encodeURIComponent(text)}`);
+    attachAudio($('#synth-audio'), await response.blob(), $('#synth-download'), 'preview.wav');
+    toast('正在试听音色');
+  } catch (error) {
+    toast(error.message);
+  }
+}
+
+async function deleteVoice(id) {
+  if (!window.confirm('确定删除这个音色档案？模型与参考音频会一起删除。')) return;
+  try {
+    await api(`/v1/voices/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    await loadVoices();
+    toast('音色已删除');
+  } catch (error) {
+    toast(error.message);
+  }
+}
+
+function useVoice(id) {
+  if (!Array.from($('#synth-voice').options).some((option) => option.value === id)) return;
+  $('#synth-voice').value = id;
+  switchTab('synth');
+  toast('已选择该音色，可以直接合成');
+}
+
 async function cloneSubmit(event) {
   event.preventDefault();
   const button = $('#clone-form button[type="submit"]');
-  const name = $('#clone-name').value.trim();
   const file = $('#clone-audio').files[0];
-  if (!name) return toast('音色名称必填');
   if (!file) return toast('请选择参考音频');
+  const name = $('#clone-name').value.trim() || file.name.replace(/\.[^.]+$/, '').slice(0, 40);
   if (!$('#clone-consent').checked) return toast('请先确认拥有该声音的使用权');
+  const useRvc = $('#clone-rvc').checked;
+  const model = $('#clone-pth').files[0];
+  if (useRvc && !model) return toast('勾选了手动 RVC，请选择 .pth 模型');
 
   const form = new FormData();
   form.append('name', name);
@@ -297,12 +629,12 @@ async function cloneSubmit(event) {
   form.append('ref_text', $('#clone-ref-text').value.trim());
   form.append('consent', 'true');
   form.append('reference', file, file.name);
-  const model = $('#clone-pth').files[0];
   if (model) {
     form.append('model', model, model.name);
     form.append('kind', 'rvc');
   } else {
     form.append('kind', 'reference');
+    if (state.cloneMatchRvc && state.cloneMatch) form.append('reuse', state.cloneMatch);
   }
   const index = $('#clone-index').files[0];
   if (index) form.append('index', index, index.name);
@@ -314,10 +646,13 @@ async function cloneSubmit(event) {
   try {
     const profile = await (await api('/v1/voices/import/upload', { method: 'POST', body: form })).json();
     box.className = 'result ok';
-    box.textContent = `已建立音色：${profile.name}（${profile.id}），kind=${profile.kind}`;
+    const reused = !model && state.cloneMatchRvc ? '，已自动复用匹配到的 RVC 权重' : '';
+    box.textContent = `已建立音色：${profile.name}（${profile.id}），kind=${profile.kind}${reused}`;
+    renderCloneCard(profile);
     await loadVoices();
     $('#synth-voice').value = profile.id;
     if (profile.kind === 'rvc' || profile.files?.model_pth) $('#convert-voice').value = profile.id;
+    updateConvertMode();
   } catch (error) {
     box.className = 'result err';
     box.textContent = error.message;
@@ -395,8 +730,10 @@ async function convertSubmit(event) {
   const file = $('#convert-file').files[0];
   if (!file) return toast('请选择源音频');
   const voice = $('#convert-voice').value;
-  if (!voice) return toast('请选择目标音色（需要 RVC 权重）');
+  if (!voice) return toast('请选择目标音色');
 
+  const option = $('#convert-voice').options[$('#convert-voice').selectedIndex];
+  const referenceMode = option?.dataset.mode === '参考音频';
   const form = new FormData();
   form.append('file', file, file.name);
   form.append('voice', voice);
@@ -406,17 +743,25 @@ async function convertSubmit(event) {
 
   const box = $('#convert-result');
   box.className = 'result';
-  box.textContent = '转换中，首次加载 RVC 模型会慢一些…';
+  box.textContent = referenceMode
+    ? '该音色没有 RVC 权重，正在识别文字并用参考音色重新合成…'
+    : '转换中，首次加载 RVC 模型会慢一些…';
   setBusy(button, true, '转换中…');
   try {
     const response = await api('/convert', { method: 'POST', body: form });
     const blob = await response.blob();
     attachAudio($('#convert-audio'), blob, $('#convert-download'), 'converted.wav');
+    const mode = headerText(response.headers, 'X-Voiceforge-Convert-Mode');
+    const transcript = headerText(response.headers, 'X-Voiceforge-Transcript');
     box.className = 'result ok';
-    box.textContent = `转换完成：${(blob.size / 1024).toFixed(1)} KB，后端 ${headerText(response.headers, 'X-Voiceforge-Backend') || 'rvc'}`;
+    box.textContent = mode === 'reference'
+      ? `参考音色转换完成：${(blob.size / 1024).toFixed(1)} KB${transcript ? ` · 识别为「${transcript}」` : ''}`
+      : `转换完成：${(blob.size / 1024).toFixed(1)} KB，后端 ${headerText(response.headers, 'X-Voiceforge-Backend') || 'rvc'}`;
   } catch (error) {
     box.className = 'result err';
-    box.textContent = error.message + '（RVC 未启动时：voiceforge services start --name rvc）';
+    box.textContent = referenceMode
+      ? `${error.message}（参考音色模式需要 ASR 在线）`
+      : `${error.message}（RVC 未启动时：voiceforge services start --name rvc）`;
   } finally {
     setBusy(button, false);
   }
@@ -589,10 +934,62 @@ function init() {
   bindOutput($('#synth-volume'), '#out-volume', 2);
   bindOutput($('#synth-emotion-strength'), '#out-emotion', 2);
   bindOutput($('#synth-oral'), '#out-oral', 2);
+  bindOutput($('#e-speed'), '#out-e-speed', 2);
+  bindOutput($('#e-gain'), '#out-e-gain', 2);
+  bindOutput($('#e-pause'), '#out-e-pause', 2);
+  bindOutput($('#e-pitch'), '#out-e-pitch', 2);
 
   $('#synth-go').addEventListener('click', synthesize);
-  $('#synth-emotion').addEventListener('change', renderEmotionMeta);
+  $('#synth-emotion').addEventListener('change', syncEmotionEditor);
+  ['#e-speed', '#e-gain', '#e-pause', '#e-pitch'].forEach((selector) => {
+    $(selector).addEventListener('input', onEmotionSlider);
+  });
+  $('#emotion-reset').addEventListener('click', resetEmotionParams);
+  $('#emotion-preview').addEventListener('click', previewEmotion);
   $('#clone-form').addEventListener('submit', cloneSubmit);
+  $('#clone-audio').addEventListener('change', cloneFileChanged);
+  $('#clone-presets').addEventListener('click', (event) => {
+    const button = event.target.closest('button[data-character]');
+    if (!button) return;
+    $('#clone-character').value = button.dataset.character;
+  });
+  $('#clone-rvc').addEventListener('change', () => {
+    $('#clone-rvc-fields').hidden = !$('#clone-rvc').checked;
+  });
+  $('#convert-voice').addEventListener('change', updateConvertMode);
+  const drop = $('#clone-drop');
+  ['dragenter', 'dragover'].forEach((name) => {
+    drop.addEventListener(name, (event) => {
+      event.preventDefault();
+      drop.classList.add('dragover');
+    });
+  });
+  ['dragleave', 'drop'].forEach((name) => {
+    drop.addEventListener(name, (event) => {
+      event.preventDefault();
+      drop.classList.remove('dragover');
+    });
+  });
+  drop.addEventListener('drop', (event) => {
+    const file = event.dataTransfer?.files?.[0];
+    if (!file) return;
+    const transfer = new DataTransfer();
+    transfer.items.add(file);
+    $('#clone-audio').files = transfer.files;
+    cloneFileChanged();
+  });
+  $('#voice-list').addEventListener('click', (event) => {
+    const button = event.target.closest('button[data-voice-action]');
+    if (!button) return;
+    const id = button.dataset.voiceId;
+    if (button.dataset.voiceAction === 'preview') previewVoice(id);
+    else if (button.dataset.voiceAction === 'delete') deleteVoice(id);
+    else useVoice(id);
+  });
+  $('#clone-card').addEventListener('click', (event) => {
+    const button = event.target.closest('button[data-clone-use]');
+    if (button) useVoice(button.dataset.cloneUse);
+  });
   $('#search-go').addEventListener('click', searchVoices);
   $('#search-q').addEventListener('keydown', (event) => { if (event.key === 'Enter') searchVoices(); });
   $('#search-list').addEventListener('click', (event) => {

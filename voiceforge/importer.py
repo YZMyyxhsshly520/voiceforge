@@ -53,6 +53,8 @@ class ImportSpec:
     ref_text: str = ""
     ref_lang: str = "zh"
     kind: str = ""
+    # 内部标志：复用已有档案的权重时允许同源 .pth 重复建档，不开放给 HTTP 字段
+    allow_duplicate: bool = False
 
     @classmethod
     def from_dict(cls, raw: dict) -> "ImportSpec":
@@ -172,7 +174,7 @@ def build(store: VoiceStore, spec: ImportSpec, cfg: AppConfig) -> VoiceProfile:
             )
 
         # 同一个权重不重复建档，避免档案库里出现一堆同源音色
-        if model:
+        if model and not spec.allow_duplicate:
             digest = audio.sha256_file(model)
             for existing in store.list():
                 if existing.sha256.get("model_pth") == digest:

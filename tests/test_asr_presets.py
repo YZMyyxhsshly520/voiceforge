@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 
 from voiceforge import asr, presets
-from voiceforge.config import AppConfig
+from voiceforge.config import AppConfig, AsrConfig
 from voiceforge.store import VoiceStore
 
 
@@ -17,6 +17,18 @@ def free_port() -> int:
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         return sock.getsockname()[1]
+
+
+class AsrAutoStartTest(unittest.TestCase):
+    def test_enabled_asr_starts_with_service(self) -> None:
+        cfg = AppConfig(asr=AsrConfig(enabled=True))
+        self.assertTrue(cfg.engines["asr"].enabled)
+        self.assertTrue(cfg.engines["asr"].autostart)
+
+    def test_auto_start_can_be_disabled(self) -> None:
+        cfg = AppConfig(asr=AsrConfig(enabled=True, auto_start=False))
+        self.assertTrue(cfg.engines["asr"].enabled)
+        self.assertFalse(cfg.engines["asr"].autostart)
 
 
 class PresetTest(unittest.TestCase):

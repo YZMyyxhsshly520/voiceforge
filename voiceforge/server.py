@@ -9,13 +9,14 @@ from __future__ import annotations
 
 import base64
 import json
+import shutil
 import tempfile
 import urllib.parse
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import audio, clone, compat, importer, murmur, packs, pets, speech, voicefx
+from . import audio, clone, compat, importer, matcher, murmur, packs, pets, petbridge, speech, voicefx
 from . import asr as asr_mod
 from .backends import SynthEngine
 from .backends.edge import EDGE_VOICES
@@ -48,7 +49,8 @@ CORS_HEADERS = {
     "Access-Control-Expose-Headers": (
         "X-Voiceforge-Backend, X-Voiceforge-Voice, X-Voiceforge-Persona, "
         "X-Voiceforge-Emotion, X-Voiceforge-Segments, X-Voiceforge-Words, "
-        "X-Voiceforge-Note, X-Voiceforge-Stream, X-Voiceforge-Sample-Rate, X-Voiceforge-Channels"
+        "X-Voiceforge-Note, X-Voiceforge-Stream, X-Voiceforge-Sample-Rate, X-Voiceforge-Channels, "
+        "X-Voiceforge-Convert-Mode, X-Voiceforge-Transcript"
     ),
     "Access-Control-Max-Age": "86400",
 }
@@ -67,7 +69,10 @@ HELP = {
         "GET /ui": "可视化声音调试页面：试听、音色克隆、音色转换、语音识别",
         "GET /health": "健康检查与后端/引擎状态",
         "GET /v1/pet/manifest": "AI 宠物接入清单：TTS/STT/克隆/转换地址与默认参数",
-        "GET /v1/pet/adapters": "AI 宠物接入方式：trae / openai / vpet / generic / coopanion",
+        "GET /v1/pet/adapters": "AI 宠物接入方式：trae / cc-switch / openai / vpet / generic / coopanion",
+        "GET /v1/pet/tools": "CC Switch 16 个 AI 工具 + 常见桌宠的接入矩阵",
+        "POST /v1/pet/event": "通用宠物事件：{tool,event,text,voice,play}，返回台词与音频元数据",
+        "POST /v1/pet/hook/{tool}": "Hook/notify 入口：接受原始事件 JSON，自动选台词并播放",
         "GET /v1/engines": "GPT-SoVITS / RVC 进程状态",
         "POST /v1/engines/start": "拉起 GPT-SoVITS(5000) 与 RVC(9881)：{names?,wait?}",
         "POST /v1/engines/stop": "结束本项目拉起的引擎进程",
@@ -109,7 +114,7 @@ SPEECH_OPTION_KEYS = (
     "humanize", "segment", "pause_scale", "volume", "temperature", "top_p",
     "top_k", "repetition_penalty", "speed_jitter", "fragment_interval",
     "text_split_method", "sample_steps", "max_chars", "min_chars", "trim_silence",
-    "persona", "prosody", "emotion", "speed",
+    "persona", "prosody", "emotion", "speed", "emotion_params",
     "fx", "pitch_shift", "fx_jitter", "reverb_mix", "fast_start", "first_chars",
     "edge_voice", "edge_pitch", "emotion_strength", "oral", "voice_changer",
 )
@@ -239,7 +244,7 @@ def make_handler(app: App):
                 200,
                 path.read_bytes(),
                 STATIC_TYPES.get(suffix, "application/octet-stream"),
-                {"Cache-Control": "no-cache" if suffix == ".html" else "public, max-age=300"},
+                {"Cache-Control": "no-cache"},
             )
 
         def _base_url(self) -> str:
@@ -391,6 +396,15 @@ def make_handler(app: App):
             if len(seg) == 4 and seg[:3] == ["v1", "pet", "adapters"] and method == "GET":
                 self._pet_adapters({"id": [seg[3]]})
                 return
+            if seg == ["v1", "pet", "tools"] and method == "GET":
+                self._json({"data": pets.tool_matrix(self._base_url()), "cc_switch_tools": 16})
+                return
+            if seg == ["v1", "pet", "event"] and method in ("GET", "POST"):
+                self._pet_event(query)
+                return
+            if len(seg) == 4 and seg[:3] == ["v1", "pet", "hook"] and method in ("GET", "POST"):
+                self._pet_hook(seg[3], query)
+                return
             if seg == ["v1", "engines"] and method == "GET":
                 self._json({"data": app.services.status()})
                 return
@@ -497,8 +511,80 @@ def make_handler(app: App):
                     "data": items,
                     "ui": base + "/ui",
                     "manifest": base + "/v1/pet/manifest",
+                    "tools": base + "/v1/pet/tools",
                 }
             )
+
+        @staticmethod
+        def _q(query: dict, name: str, default: str = "") -> str:
+            values = query.get(name) or []
+            return values[0] if values else default
+
+        @staticmethod
+        def _flag(value) -> bool:
+            if isinstance(value, bool):
+                return value
+            return str(value or "").strip().lower() in ("1", "true", "yes", "on", "play")
+
+        def _pet_payload(self, tool: str, query: dict, default_play: bool) -> dict:
+            """把 hook 的原始 JSON / GET 参数 / 普通表单统一成一次宠物事件。"""
+            body = self._body_params() if self.command == "POST" else {}
+            if not isinstance(body, dict):
+                body = {}
+            event = str(body.get("event") or self._q(query, "event") or "")
+            text = str(body.get("text") or self._q(query, "text") or "")
+            voice = str(body.get("voice") or self._q(query, "voice") or "")
+            composed = petbridge.compose(tool, body, event=event, text=text, voice=voice)
+
+            speak_raw = body.get("speak", self._q(query, "speak", "1"))
+            play_raw = body.get("play", self._q(query, "play", "1" if default_play else "0"))
+            audio_raw = body.get("audio", self._q(query, "audio", "0"))
+            speak = self._flag(speak_raw)
+            play = self._flag(play_raw)
+            want_audio = self._flag(audio_raw)
+
+            result_payload = {
+                "ok": True,
+                "tool": composed["tool"],
+                "event": composed["event"],
+                "text": composed["text"],
+                "emotion": composed["emotion"],
+                "voice": voice or app.resolve_voice(None).id,
+                "backend": "",
+                "format": "wav",
+                "bytes": 0,
+                "played": False,
+            }
+            if not speak:
+                return result_payload
+
+            data, fmt, result, profile = app.speak(composed["text"], voice or None, "wav", None, {})
+            result_payload.update(
+                {
+                    "voice": profile.id,
+                    "backend": result.backend,
+                    "format": fmt,
+                    "bytes": len(data),
+                    "segments": result.segments,
+                    "words": len(result.word_timings or []),
+                    "played": petbridge.play_bytes(data, fmt) if play else False,
+                }
+            )
+            if want_audio:
+                result_payload["audio_base64"] = base64.b64encode(data).decode("ascii")
+            return result_payload
+
+        def _pet_event(self, query: dict) -> None:
+            tool = self._q(query, "tool", "generic")
+            payload = self._pet_payload(tool, query, default_play=False)
+            payload["hint"] = "加 ?play=1 让服务端直接播放；加 ?audio=1 返回 base64 音频"
+            self._json(payload)
+
+        def _pet_hook(self, tool: str, query: dict) -> None:
+            payload = self._pet_payload(tool, query, default_play=True)
+            # Hook 输出保持克制：不返回 decision，避免阻塞或改写工具行为
+            payload["hook"] = tool
+            self._json(payload)
 
         # ---------- 语音识别（ASR 代理） ----------
 
@@ -896,6 +982,9 @@ def make_handler(app: App):
             profile = app.store.find(voice_name) if voice_name else None
             if profile is None:
                 profile = VoiceProfile(id=voice_name or "default", name=voice_name or "default")
+            if profile.has_reference() and not profile.has_model():
+                self._reference_convert(part, profile, fields)
+                return
             params = {
                 "pitch": fields.get("pitch", profile.params["pitch"]),
                 "index_rate": fields.get("indexRate", profile.params["index_rate"]),
@@ -913,13 +1002,61 @@ def make_handler(app: App):
             try:
                 result = app.engine.rvc.convert(part.data, profile, params)
             except BackendUnavailable as exc:
+                if profile.has_reference():
+                    self._reference_convert(part, profile, fields)
+                    return
                 self._error(503, f"RVC 后端不可用：{exc}", "先启动 cortico-world-rvc-for-coopanion 插件")
                 return
             self._send(200, result.audio, "audio/wav", {"X-Voiceforge-Backend": "rvc"})
 
+        def _reference_convert(self, part, profile: VoiceProfile, fields: dict) -> None:
+            """没有 RVC 权重时的换声：先识别文字，再用目标参考音色重新合成。"""
+            language = str(fields.get("language") or app.cfg.asr.language or "auto")
+            try:
+                transcript = proxy_transcribe(
+                    app.cfg, part.data, part.filename or "input.wav", language
+                )
+            except RuntimeError as exc:
+                self._error(
+                    503,
+                    f"参考音色转换需要语音识别：{exc}",
+                    "启动 ASR：POST /v1/engines/start {\"names\": [\"asr\"], \"wait\": true}",
+                )
+                return
+            text = str(transcript.get("text") or "").strip()
+            if not text:
+                self._error(422, "没有识别出文字，无法用参考音色重新合成")
+                return
+            fmt = str(fields.get("format") or "wav").lower()
+            data, out_format, result, used = app.speak(text, profile.id, fmt, None, {})
+            mime = {"wav": "audio/wav", "mp3": "audio/mpeg", "opus": "audio/ogg", "flac": "audio/flac"}.get(
+                out_format, "application/octet-stream"
+            )
+            self._send(
+                200,
+                data,
+                mime,
+                {
+                    "X-Voiceforge-Backend": result.backend,
+                    "X-Voiceforge-Voice": urllib.parse.quote(used.id),
+                    "X-Voiceforge-Convert-Mode": "reference",
+                    "X-Voiceforge-Transcript": urllib.parse.quote(text),
+                    "X-Voiceforge-Note": urllib.parse.quote(" | ".join(result.notes)) if result.notes else "",
+                },
+            )
+
         # ---------- 音色档案 ----------
 
         def _voices(self, method: str, rest: list[str], query: dict) -> None:
+            if rest == ["match"] and method == "GET":
+                q = (query.get("q") or [""])[0].strip()
+                self._json(
+                    {
+                        "data": matcher.rank_profiles(app.store.list(), q) if q else [],
+                        "query": q,
+                    }
+                )
+                return
             if not rest:
                 if method == "GET":
                     items = [_summarize(p) for p in app.store.list()]
@@ -1018,6 +1155,26 @@ def make_handler(app: App):
                     spec.index = str(target)
                 elif part.field in ("reference", "ref_audio", "audio"):
                     spec.reference = str(target)
+            reuse = str(fields.get("reuse") or fields.get("reuse_model") or "").strip()
+            if reuse:
+                source = app.store.find(reuse)
+                if source is None:
+                    raise VoiceError(f"找不到可复用的音色：{reuse}")
+                for key, attr in (("model_pth", "model"), ("index", "index")):
+                    if getattr(spec, attr):
+                        continue
+                    src = source.file_path(key)
+                    if src and src.exists():
+                        target = upload_dir / src.name
+                        if not target.exists():
+                            shutil.copyfile(src, target)
+                        setattr(spec, attr, str(target))
+                if spec.model:
+                    spec.kind = "rvc"
+                    # 权重是从已有档案复制的，跳过同源去重
+                    spec.allow_duplicate = True
+            if not spec.name:
+                spec.name = Path(spec.reference or spec.model or "voice").stem or "voice"
             profile = importer.build(app.store, spec, app.cfg)
             self._json(_summarize(profile), 201)
 

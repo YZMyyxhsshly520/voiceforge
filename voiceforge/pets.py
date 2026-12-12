@@ -29,6 +29,9 @@ ENDPOINT_TABLE = {
     "convert": {"method": "POST", "path": "/convert", "content_type": "multipart/form-data"},
     "voices": {"method": "GET", "path": "/v1/voices"},
     "health": {"method": "GET", "path": "/health"},
+    "pet_tools": {"method": "GET", "path": "/v1/pet/tools"},
+    "pet_event": {"method": "POST", "path": "/v1/pet/event", "content_type": "application/json"},
+    "pet_hook": {"method": "POST", "path": "/v1/pet/hook/{tool}", "content_type": "application/json"},
 }
 
 
@@ -50,6 +53,120 @@ def _tts_body(voice: str) -> dict:
         "oral": 0.38,
         "voice_changer": "crisp",
     }
+
+
+def tool_matrix(base: str) -> list[dict]:
+    """CC Switch 管理的 16 个 AI 工具 + 常见桌宠，各自怎么把事件变成声音。
+
+    support 的含义：
+      native     官方提供 hook / notify / 插件事件，可稳定接入；
+      conditional 有 Hook、插件、MCP 或自定义命令，具体以该工具当前版本为准；
+      generic    只支持 OpenAI TTS 或命令行包装。
+    """
+    hook = base + "/v1/pet/hook/"
+    event = base + "/v1/pet/event"
+
+    def item(tool, name, vendor, mode, support, how, snippet=""):
+        return {
+            "id": tool,
+            "name": name,
+            "vendor": vendor,
+            "mode": mode,
+            "support": support,
+            "hook_url": hook + tool,
+            "event_url": event,
+            "how": how,
+            "snippet": snippet,
+        }
+
+    return [
+        item(
+            "claude-code", "Claude Code", "Anthropic", "Hook", "native",
+            "在 .claude/settings.json 的 Stop / Notification hooks 里 POST 事件；Stop 没有正文时服务会读 transcript。",
+            "{\"hooks\":{\"Stop\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"curl.exe -s -X POST \\\""
+            + hook
+            + "claude-code?play=1\\\" -H \\\"Content-Type: application/json\\\" --data-binary @-\"}]}]}}",
+        ),
+        item(
+            "codex", "Codex", "OpenAI", "notify Hook", "native",
+            "config.toml 的 notify 指向 curl 或 voiceforge hook；服务识别 agent-turn-complete。",
+            "notify = [\"voiceforge\", \"hook\", \"codex\", \"--play\"]",
+        ),
+        item(
+            "claude-desktop", "Claude Desktop", "Anthropic", "MCP / Skill", "conditional",
+            "用 MCP 的 HTTP/shell 工具调用 /v1/pet/event，或把 voiceforge hook 包成 Skill。",
+        ),
+        item(
+            "gemini-cli", "Gemini CLI", "Google", "Hook / 自定义命令", "conditional",
+            "在 Hook 或包装脚本里把事件 POST 到 /v1/pet/hook/gemini-cli。",
+        ),
+        item(
+            "grok-build", "Grok Build", "xAI", "自定义命令 / MCP", "conditional",
+            "通过自定义命令或 MCP 工具调用 /v1/pet/event。",
+        ),
+        item(
+            "opencode", "OpenCode", "OpenCode", "插件事件", "conditional",
+            "在 session.idle / session.error 等插件事件里 fetch /v1/pet/event。",
+            "await fetch(\"" + event + "\",{method:\"POST\",headers:{\"Content-Type\":\"application/json\"},"
+            "body:JSON.stringify({tool:\"opencode\",event:\"done\"})})",
+        ),
+        item(
+            "openclaw", "OpenClaw", "OpenClaw", "MCP / Skill", "conditional",
+            "用 MCP 或 Skill 调 /v1/pet/event，事件名用 done / error / notification。",
+        ),
+        item(
+            "hermes-agent", "Hermes Agent", "Nous", "MCP / Skill", "conditional",
+            "在 Agent 完成或需要确认时调 /v1/pet/hook/hermes-agent。",
+        ),
+        item(
+            "pi", "Pi", "Inflection", "自定义命令", "conditional",
+            "包装 CLI 或 MCP 工具，把完成事件发给 /v1/pet/event。",
+        ),
+        item(
+            "minimax-code", "MiniMax Code", "MiniMax", "MCP / Skill", "conditional",
+            "用 MCP/Skill 调 /v1/pet/event。",
+        ),
+        item(
+            "kimi-code", "Kimi Code", "Moonshot", "MCP / Skill", "conditional",
+            "用 MCP/Skill 调 /v1/pet/event。",
+        ),
+        item(
+            "deepseek-harness", "DeepSeek Harness", "DeepSeek", "MCP / 自定义命令", "conditional",
+            "在任务完成/失败时调 /v1/pet/hook/deepseek-harness。",
+        ),
+        item(
+            "oh-my-pi", "Oh My Pi", "Oh My Pi", "自定义命令", "conditional",
+            "包装命令或 MCP 工具，把事件发给 /v1/pet/event。",
+        ),
+        item(
+            "workbuddy", "WorkBuddy", "Tencent", "MCP / Skill", "conditional",
+            "用 MCP/Skill 调 /v1/pet/event；WorkBuddy 的桌宠可直接播放返回音频。",
+        ),
+        item(
+            "antigravity", "Antigravity", "Google", "自定义命令", "conditional",
+            "在终端包装 agy 命令，把开始/结束事件发给 /v1/pet/event。",
+        ),
+        item(
+            "github-copilot-cli", "GitHub Copilot CLI", "GitHub", "自定义命令", "conditional",
+            "用 shell 包装或 MCP 工具调 /v1/pet/event。",
+        ),
+        item(
+            "trae", "Trae 宠物", "ByteDance", "Skill / HTTP", "conditional",
+            "能填 TTS 地址时用 OpenAI 兼容地址；否则用 TRAE Work + Skill 调 /v1/pet/event。",
+        ),
+        item(
+            "vpet", "VPet", "社区", "OpenAI TTS", "native",
+            "VPetTTS 选 OpenAI，BaseUrl 填 " + base + "/v1。",
+        ),
+        item(
+            "airi", "AIRI", "社区", "OpenAI TTS", "native",
+            "OpenAI 兼容地址 " + base + "/v1。",
+        ),
+        item(
+            "generic", "通用脚本 / 桌宠", "—", "HTTP / CLI", "native",
+            "任何能发 HTTP 或执行命令的工具，都可以 POST /v1/pet/event 或运行 voiceforge hook。",
+        ),
+    ]
 
 
 def adapters(cfg: AppConfig, base: str, default_voice: str = "") -> list[dict]:
@@ -134,6 +251,49 @@ def adapters(cfg: AppConfig, base: str, default_voice: str = "") -> list[dict]:
             "endpoints": endpoints,
         },
         {
+            "id": "cc-switch",
+            "name": "CC Switch 管理的 AI 工具（16 个）",
+            "targets": [
+                "Claude Code", "Codex", "Gemini CLI", "OpenCode", "OpenClaw",
+                "Hermes Agent", "Kimi Code", "WorkBuddy", "GitHub Copilot CLI",
+            ],
+            "summary": (
+                "CC Switch 本身是供应商切换器，没有宠物 API；这里统一接它管理的 AI 工具："
+                "有 Hook/notify 的用 /v1/pet/hook/{tool}，插件/MCP 用 /v1/pet/event，"
+                "只支持 TTS 的用 OpenAI 兼容地址。"
+            ),
+            "config": {
+                "hook_url": endpoints["pet_hook"]["url"],
+                "event_url": endpoints["pet_event"]["url"],
+                "tools_url": endpoints["pet_tools"]["url"],
+                "play": "在 URL 后加 ?play=1 让服务在本机直接播放",
+                "tools": 20,
+            },
+            "modes": [
+                {
+                    "id": "hook",
+                    "name": "① Hook / notify（Claude Code、Codex 等）",
+                    "example": endpoints["pet_hook"]["url"].replace("{tool}", "claude-code") + "?play=1",
+                    "config": {"tool": "claude-code", "event": "auto", "play": True},
+                },
+                {
+                    "id": "event",
+                    "name": "② 插件 / MCP / 自定义命令",
+                    "example": f'curl.exe -X POST {endpoints["pet_event"]["url"]} '
+                    '-H "Content-Type: application/json" '
+                    '-d "{\\"tool\\":\\"opencode\\",\\"event\\":\\"done\\",\\"play\\":true}"',
+                    "config": {"tool": "opencode", "event": "done", "text": "", "play": True},
+                },
+                {
+                    "id": "openai",
+                    "name": "③ 只支持 TTS 地址的工具",
+                    "example": base + "/v1",
+                    "config": dict(openai),
+                },
+            ],
+            "endpoints": endpoints,
+        },
+        {
             "id": "generic",
             "name": "通用 HTTP（text= 查询串）",
             "targets": ["只支持 GET /tts?text= 的轻量桌宠"],
@@ -178,7 +338,11 @@ def manifest(cfg: AppConfig, base: str, default_voice: str = "", voices: list[st
             "voice_clone": endpoints["clone"],
             "voice_convert": endpoints["convert"],
             "voices": endpoints["voices"],
+            "pet_event": endpoints["pet_event"],
+            "pet_hook": endpoints["pet_hook"],
+            "pet_tools": endpoints["pet_tools"],
         },
+        "pet_tools": base + "/v1/pet/tools",
         "headers": {
             "backend": "X-Voiceforge-Backend",
             "emotion": "X-Voiceforge-Emotion",

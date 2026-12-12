@@ -56,6 +56,18 @@ class SpeechTextTest(unittest.TestCase):
         self.assertEqual(chunks[0].emotion, "neutral")
         self.assertGreaterEqual(chunks[0].gain, 1.0)
 
+    def test_emotion_params_override_prosody(self) -> None:
+        cfg = SpeechConfig(
+            pause_jitter=0.0,
+            prosody=False,
+            speed_jitter=0.0,
+            emotion_params={"joy": {"speed": 1.2, "gain": 1.05, "pause": 1.15, "pitch": 1.0}},
+        )
+        chunk = speech.plan("今天天气不错呀", cfg, emotion="joy")[0]
+        self.assertAlmostEqual(chunk.speed, 1.2, places=2)
+        self.assertAlmostEqual(chunk.gain, 1.05, places=2)
+        self.assertAlmostEqual(chunk.pitch, 1.0, places=2)
+
     def test_sampling_params_vary_between_chunks(self) -> None:
         cfg = SpeechConfig(temperature=0.9, top_p=0.9, top_k=15, speed_jitter=0.03)
         params = speech.sampling_params(cfg, {"speed": 1.0}, index=0, count=3)

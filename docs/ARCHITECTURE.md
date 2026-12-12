@@ -2,7 +2,7 @@
 
 本文描述 Voiceforge 的模块边界、请求生命周期、流式协议和扩展方式。
 
-相关文档：[运行说明](RUNBOOK.md) · [需求对照表](REQUIREMENTS.md) · [测试记录](TEST-REPORT.md) · [README](../README.md)
+相关文档：[运行说明](RUNBOOK.md) · [需求对照表](REQUIREMENTS.md) · [宠物接入](PETS.md) · [测试记录](TEST-REPORT.md) · [README](../README.md)
 
 ## 1. 目标与约束
 
@@ -180,7 +180,8 @@ sequenceDiagram
 | 模块 | 职责 | 关键点 |
 |---|---|---|
 | `voiceforge/server.py` | HTTP 路由、OpenAI 兼容、鉴权、响应头、流式输出、静态页面托管 | 请求级参数覆盖档案参数；`web/` 只允许单层文件 |
-| `voiceforge/pets.py` | Trae / VPet / 通用桌宠的接入清单与接口表 | 地址按请求 Host 生成，局域网可直接复制 |
+| `voiceforge/pets.py` | Trae / VPet / CC Switch 多工具的接入清单与接口表 | 地址按请求 Host 生成，局域网可直接复制 |
+| `voiceforge/petbridge.py` | 通用宠物事件桥：Hook 载荷归一、台词生成、本机播放 | 不绑定具体工具，任何 HTTP/命令都能接 |
 | `voiceforge/web/` | 声音调试台（无构建静态页） | 同源调用 `/v1/*`，token 存 localStorage |
 | `voiceforge/compat.py` | 协议兼容、SSML、字段归一 | GPT-SoVITS / Azure / ElevenLabs / 表单 |
 | `voiceforge/backends/engine.py` | 链路选择、分句合成、流式生成、变声/后处理、时间戳 | 唯一知道“如何把文本变成音频”的地方 |
@@ -249,7 +250,10 @@ gptsovits → rvc → edge → mock
 ```text
 GET /v1/pet/manifest   → 一页式清单：openai.base_url、tts/stt/clone/convert、响应头名
 GET /v1/pet/adapters   → 按可用性排序的接入方式
-GET /v1/pet/adapters/{id} → 单个接入方式（trae / openai / vpet / generic / coopanion）
+GET /v1/pet/adapters/{id} → 单个接入方式（trae / cc-switch / openai / vpet / generic / coopanion）
+GET /v1/pet/tools      → CC Switch 16 个工具 + 常见桌宠的接入矩阵
+POST /v1/pet/event     → 标准事件：tool/event/text/voice/speak/play/audio
+POST /v1/pet/hook/{tool} → 原始 Hook JSON，自动识别事件并播放
 ```
 
 地址统一由 `_base_url()` 根据请求的 `Host` 生成，所以 `127.0.0.1`、内网 IP、反向代理域名复制出来都能直接用。
@@ -273,13 +277,73 @@ Trae 宠物没有公开的自定义 TTS 输出接口，适配器按三条路给�
 
 五个标签分别复用现有接口，没有为页面新增合成逻辑：
 
-- 合成调试 → `POST /v1/audio/speech`，读取 `X-Voiceforge-*` 响应头展示后端/情绪/分句/时间戳；
-- 音色克隆 → `POST /v1/voices/import/upload`（参考音频，可选 `.pth`/`.index`）与 `POST /v1/voices/clone`（角色名检索）；
-- 音色转换 → `POST /convert`（multipart：`file` + `voice` + `pitch` + `indexRate` + `protect`）；
+- 合成调试 → `POST /v1/audio/speech`，读取 `X-Voiceforge-*` 响应头展示后端/情绪/分句/时间戳；情绪参数四滑块以 `emotion_params` 随请求发送，支持单独试听；
+- 音色克隆 → `POST /v1/voices/import/upload`（参考音频，可选 `.pth`/`.index`）与 `POST /v1/voices/clone`（角色名检索）；页面默认只保留拖拽区 + 可选名称，音频放入后自动用文件名补名称，并用 `GET /v1/voices/match` 提示可复用的 RVC 权重；角色预设、参考文本、手动上传权重收进「高级选项」；
+- 音色转换 → `POST /convert`（multipart：`file` + `voice` + `pitch` + `indexRate` + `protect`）；有 RVC 权重直接换声，只有参考音频时自动转写后用参考音色重新合成，响应头 `X-Voiceforge-Convert-Mode` 标明实际模式；
 - 语音识别 → `POST /v1/audio/transcriptions`（multipart：`file` + `language`）；
 - 接入 AI 宠物 → `GET /v1/pet/adapters`，展示可复制的配置与接口地址。
 
-静态服务只取 `Path(name).name`，不接受子目录和 `..`，避免路径穿越；HTML 不缓存，资源短缓存。
+静态服务只取 `Path(name).name`，不接受子目录和 `..`，避免路径穿越；HTML/JS/CSS 全部 `no-cache`，改完刷新即生效。
+
+## 5.4 音色克隆与转换
+
+RVC 权重无法从一段音频即时训练出来，所以「放音频自动配置 RVC」实现为**自动匹配并复用**，匹配不到就走参考音色：
+
+```text
+上传音频（文件名 初音未来.wav）
+  → matcher.rank_profiles() 对比档案 id / 名称 / 别名 / 角色描述
+  → 命中已有 RVC 档案：/v1/voices/import/upload 带 reuse=<id>
+      服务端复制 .pth / .index 到新档案目录（importer 跳过同源去重）
+  → 没命中：建成 kind=reference 档案，只保留参考音频
+```
+
+`matcher.py` 的 `normalize / score / rank` 同时服务音色检索（`catalog.py`、`clone.py`），`rank_profiles()` 是给 HTTP 用的档案排序：低于 0.3 分不返回，带 RVC 权重的候选加 0.04 分。
+
+`POST /convert` 的分支：
+
+```text
+profile.has_model()          → RVC 换声（pitch / indexRate / protect）
+profile 只有 ref_audio       → ASR 转写 → app.speak(转写文本, 该音色)
+RVC 不可用但档案有 ref_audio → 同上参考音色路径
+两者都没有                   → 503，提示先准备权重或参考音频
+```
+
+参考路径复用现有 ASR（`asr.py::proxy_transcribe`）和合成管线，因此只还原「说什么」，不保留原始语速和情绪；返回头带 `X-Voiceforge-Transcript`（URL 编码）方便前端展示识别结果。
+
+## 5.5 通用宠物事件桥
+
+CC Switch 管理 16 个 AI 工具，但没有统一宠物 API。`petbridge.py` 把各工具的 Hook/notify/插件事件归一成 7 类：
+
+| 标准事件 | 常见来源 | 情绪 |
+|---|---|---|
+| session_start | SessionStart | joy |
+| prompt | UserPromptSubmit | soft |
+| tool | PreToolUse / PostToolUse | soft |
+| thinking | reasoning / thinking | soft |
+| done | Stop / agent-turn-complete | joy |
+| notification | Notification / permission | surprise |
+| error | error / failed | sad |
+| idle | SessionEnd / idle | sleepy |
+
+流程：
+
+```text
+Hook JSON / ?event= / {tool,event,text}
+  → 识别事件与正文（Stop 可读 transcript 最后一条 assistant）
+  → 生成 140 字以内台词（已有 [emotion] 标记则保留）
+  → app.speak 合成 wav
+  → play=true 时 winsound / ffplay 异步播放
+  → 返回 event/text/backend/bytes/played，可选 audio_base64
+```
+
+设计约束：
+
+- `/v1/pet/hook/{tool}` 默认 `play=true`，不返回 `decision`，避免阻塞或改写宿主工具行为；
+- `/v1/pet/event` 默认 `play=false`，给远端/插件按需取音频；
+- 工具矩阵只声明 `native`、`conditional`、`generic` 三种支持级别，不假设未公开的宠物 API；
+- 播放失败不影响返回，`played` 字段会给出真实结果。
+
+各工具配置片段见 [PETS.md](PETS.md)。
 
 ## 6. 流式协议
 
@@ -407,9 +471,11 @@ PCM 适合直接喂音频设备；需要字幕/口型时用 NDJSON。
 | 服务 | 默认端口 | 管理方式 |
 |---|---|---|
 | voiceforge HTTP | 8765 | `voiceforge serve` |
-| GPT-SoVITS | 5000 | `voiceforge services start --name gptsovits` |
-| RVC | 9881 | `voiceforge services start --name rvc` |
-| SenseVoice ASR | 9883 | `voiceforge asr enable` |
+| GPT-SoVITS | 5000 | `voiceforge serve` 自动拉起，或 `voiceforge services start --name gptsovits` |
+| RVC | 9881 | `voiceforge serve` 自动拉起，或 `voiceforge services start --name rvc` |
+| SenseVoice ASR | 9883 | `voiceforge asr enable` 写入配置后随 `voiceforge serve` 自动拉起 |
+
+`AppConfig.__post_init__` 把 `asr.enabled` 同步到 `engines["asr"]`：`enabled=true` 时引擎启用并默认 `autostart=true`，`asr.auto_start=false` 则只允许手动 `POST /v1/engines/start`。自动启动时每个引擎各自一个线程，ASR 不必排在 GPT-SoVITS 模型加载之后。
 
 `services.py` 只负责“确保端口可用”，不负责安装模型。模型和环境准备见 `voiceforge doctor` 的提示。
 
@@ -453,15 +519,16 @@ PCM 适合直接喂音频设备；需要字幕/口型时用 NDJSON。
 ## 12. 测试策略
 
 - 默认使用 mock 后端和临时数据目录，单元测试不依赖网络、模型权重和真实音频设备。
-- `tests/test_speech.py`：分句、停顿、韵律、口语填充、时间线。
+- `tests/test_speech.py`：分句、停顿、韵律、口语填充、时间线、情绪参数覆盖。
 - `tests/test_emotion_chat.py`：17 种情绪、中文别名、副语言、强度插值、聊天感、自言自语。
 - `tests/test_stream.py`：流式分句、NDJSON、PCM、快速起播、Edge 音色。
 - `tests/test_voicefx.py`：12 种变声器预设和 wav 有效性。
 - `tests/test_services.py`：VPet 设置补丁、Trae 适配包、服务状态。
-- `tests/test_http.py`：HTTP 路由、OpenAI 兼容、通用 `/tts`、Azure SSML、ElevenLabs 兼容、`/ui` 静态页、宠物接入清单、情绪目录。
+- `tests/test_http.py`：HTTP 路由、OpenAI 兼容、通用 `/tts`、Azure SSML、ElevenLabs 兼容、参考音色转换、音色匹配与权重复用、`/ui` 静态页、宠物接入清单、情绪目录。
 - `tests/test_compat.py`：SSML、语速/音高/音量、格式别名。
+- `tests/test_petbridge.py`：Hook 载荷归一、Claude transcript 兜底、台词截断、工具 id。
 - `tests/test_docs.py`：必需文档存在、Markdown 内部链接、Mermaid/代码围栏完整性。
-- 当前共 110 项测试，全部通过。CI 使用 `windows-latest` + Python 3.12，安装运行依赖后执行：
+- 当前共 125 项测试，全部通过。CI 使用 `windows-latest` + Python 3.12，安装运行依赖后执行：
 
 ```powershell
 python -m unittest discover -s tests -v

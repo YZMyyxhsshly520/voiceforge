@@ -311,3 +311,119 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 18px 0; }
   .grid.two, .grid.compact, .grid.three { grid-template-columns: 1fr; }
   .sliders { grid-template-columns: 1fr; }
 }
+
+/* ---------- 情绪参数微调 ---------- */
+.emotion-editor {
+  margin: 12px 0 4px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: rgba(106, 168, 255, 0.05);
+}
+.editor-head { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; }
+.editor-head .hint { margin-left: 8px; font-size: 11.5px; }
+.actions.tight { margin-top: 0; gap: 6px; }
+button.small { padding: 5px 9px; font-size: 12px; border-radius: 8px; }
+.emotion-editor .grid { margin-top: 8px; }
+.emotion-editor .field.range { margin: 0; }
+
+/* ---------- 音色克隆可视化 ---------- */
+.file-drop {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  margin: 10px 0 8px;
+  padding: 18px 14px;
+  border: 1px dashed rgba(120, 150, 220, 0.35);
+  border-radius: 12px;
+  text-align: center;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+.file-drop:hover,
+.file-drop.dragover {
+  border-color: var(--accent);
+  background: rgba(87, 230, 195, 0.07);
+}
+.drop-icon {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  color: #04221c;
+  font-size: 18px;
+  font-weight: 700;
+  background: linear-gradient(135deg, var(--accent), var(--accent-2));
+}
+.drop-title { font-weight: 600; }
+.drop-sub { color: var(--muted); font-size: 11.5px; }
+.wave {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 46px;
+  margin: 6px 0 10px;
+  padding: 6px 8px;
+  border-radius: 10px;
+  background: rgba(0, 0, 0, 0.18);
+}
+.wave span {
+  flex: 1;
+  min-height: 2px;
+  border-radius: 2px;
+  background: linear-gradient(180deg, var(--accent), var(--accent-2));
+  opacity: 0.8;
+}
+.preset-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: -4px 0 8px; }
+.preset-chips button {
+  padding: 3px 9px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: rgba(106, 168, 255, 0.08);
+  color: var(--muted);
+  font: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+.preset-chips button:hover { color: var(--accent); border-color: rgba(87, 230, 195, 0.45); }
+.nested { margin: 6px 0 10px; padding: 4px 0 4px 12px; border-left: 2px solid var(--line); }
+.advanced {
+  margin: 10px 0;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.02);
+}
+.advanced summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+.advanced[open] summary { margin-bottom: 10px; color: var(--text); }
+.clone-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 12px;
+  padding: 12px;
+  border: 1px solid rgba(87, 230, 195, 0.35);
+  border-radius: 12px;
+  background: rgba(87, 230, 195, 0.06);
+}
+.clone-avatar {
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  color: #04221c;
+  font-weight: 700;
+  background: linear-gradient(135deg, var(--accent), var(--accent-2));
+}
+.clone-card .name { font-weight: 600; }
+.clone-card .sub { color: var(--muted); font-size: 11.5px; }
+.voice-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.voice-actions button { padding: 3px 8px; font-size: 11px; border-radius: 7px; }

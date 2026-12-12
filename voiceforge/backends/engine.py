@@ -361,6 +361,11 @@ class SynthEngine:
                         continue
         emotion = options.get("emotion") or profile.params.get("emotion") or cfg.emotion
         cfg.emotion = str(emotion or "")
+        custom = options.get("emotion_params")
+        if not isinstance(custom, dict):
+            custom = profile.params.get("emotion_params")
+        if isinstance(custom, dict):
+            cfg.emotion_params = custom
         return cfg
 
     def _rvc_batch(

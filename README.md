@@ -25,10 +25,11 @@
 | 流式同步 | 逐句合成、首句快速起播，`words[{text,start,end}]` 驱动字幕/口型 |
 | 变声器 | 12 种预设：清晰、可爱、低沉、机器人、电台、童声、空灵、长者… |
 | 音色档案 | RVC 权重、参考音频、Edge 内置音色、社区音色包、zip 导入导出 |
-| 音色克隆/转换 | 参考音频零样本建档；`/convert` 做 RVC 换声 |
-| 语音识别 | `/v1/audio/transcriptions` 代理本地 SenseVoice |
+| 音色克隆/转换 | 参考音频零样本建档，自动匹配已有 RVC 权重；`/convert` 有 RVC 用 RVC，没有则走「识别 → 参考音色合成」 |
+| 语音识别 | `/v1/audio/transcriptions` 代理本地 SenseVoice；启用后随主服务自动启动 |
 | 自言自语 | 12 类事件的内置台词，可直接合成 |
 | AI 宠物接入 | `/v1/pet/manifest`、`/v1/pet/adapters`，含 Trae 专用方案 |
+| 通用宠物事件桥 | `/v1/pet/hook/{tool}`、`/v1/pet/event`，覆盖 CC Switch 管理的 16 个 AI 工具与常见桌宠 |
 | 声音调试台 | `/ui` 同源页面：试听、克隆、转换、识别、接入指引 |
 
 ## 架构
@@ -124,7 +125,7 @@ voiceforge serve --no-engines
 python -m unittest discover -s tests -v
 ```
 
-当前 110 项测试，默认使用 mock 后端，不依赖模型权重和外部网络。
+当前 125 项测试，默认使用 mock 后端，不依赖模型权重和外部网络。
 
 完整的安装、引擎管理、调试台操作和故障排查见 [docs/RUNBOOK.md](docs/RUNBOOK.md)。
 
@@ -134,9 +135,9 @@ python -m unittest discover -s tests -v
 
 | 标签页 | 能做什么 |
 |---|---|
-| 合成调试 | 文本、音色、语气、情绪、语速、音高、音量、情绪强度、口语填充、变声器，试听并显示后端/情绪/分句/时间戳 |
-| 音色克隆 | 上传 3–10 秒参考音频建档，可同时上传 `.pth`/`.index`；也可按角色名检索后建档 |
-| 音色转换 | 上传源音频，选择带 RVC 权重的目标音色，调 pitch/索引占比/清辅音保护 |
+| 合成调试 | 文本、音色、语气、情绪、语速、音高、音量、情绪强度、口语填充、变声器；情绪参数四滑块可微调并单独试听 |
+| 音色克隆 | 只需拖入参考音频（3–10 秒），名称可留空自动用文件名；本地有同名 RVC 权重会自动复用，其余收进「高级选项」 |
+| 音色转换 | 上传源音频选目标音色：有 RVC 权重直接换声，只有参考音频时自动走「识别 → 参考音色合成」，页面会标注实际模式 |
 | 语音识别 | 上传音频转文字，可一键把结果送回合成调试 |
 | 接入 AI 宠物 | 列出 Trae、VPet、通用桌宠的配置与接口，可一键复制 |
 
@@ -155,15 +156,19 @@ python -m unittest discover -s tests -v
 | POST | `/cognitiveservices/v1` | Azure SSML 兼容 |
 | POST | `/v1/text-to-speech/{voice_id}` | ElevenLabs 兼容 |
 | GET | `/v1/voices`、`/voice`、`/voices` | 音色列表 |
-| POST | `/v1/voices/import/upload` | 上传参考音频/权重建档 |
+| GET | `/v1/voices/match?q=` | 按文件名/角色名匹配已有音色，返回是否带 RVC 权重 |
+| POST | `/v1/voices/import/upload` | 上传参考音频/权重建档；带 `reuse=<id>` 时复用该音色的 RVC 权重 |
 | POST | `/v1/voices/clone` | 按角色名检索并建档 |
-| POST | `/convert` | cortico RVC 音色转换 |
+| POST | `/convert` | 音色转换：有 RVC 走 RVC，只有参考音频时自动转写后用参考音色重新合成 |
 | GET | `/v1/emotions` | 17 种情绪及其参数 |
 | GET | `/v1/personas` | 11 种角色语气 |
 | GET | `/v1/voice-changers` | 12 种变声器 |
 | GET | `/v1/edge-voices` | 14 个 Edge 中文音色 |
 | GET | `/v1/pet/manifest` | AI 宠物接入清单 |
 | GET | `/v1/pet/adapters` | 各宠物/协议接入方式 |
+| GET | `/v1/pet/tools` | CC Switch 16 个 AI 工具 + 常见桌宠的接入矩阵 |
+| POST | `/v1/pet/event` | 通用宠物事件：台词 + 可选音频 |
+| POST | `/v1/pet/hook/{tool}` | Hook/notify 入口，接受原始事件 JSON 并播放 |
 | GET | `/ui` | 可视化声音调试台 |
 
 最小合成示例：
@@ -182,6 +187,8 @@ curl.exe -X POST http://127.0.0.1:8765/v1/audio/speech `
 - `X-Voiceforge-Segments`：分句数
 - `X-Voiceforge-Words`：词级时间戳数量
 - `X-Voiceforge-Note`：降级、变声器、后处理说明
+- `X-Voiceforge-Convert-Mode`：`/convert` 的实际模式（`reference` 表示参考音色重合成）
+- `X-Voiceforge-Transcript`：参考模式下的识别文本（URL 编码）
 
 流式事件字段、协议细节和全部路由见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) 与 `GET /` 的 JSON 帮助。
 
@@ -196,6 +203,17 @@ curl.exe -X POST http://127.0.0.1:8765/v1/audio/speech `
 | Coopanion | OpenAI TTS 或 cortico `POST /convert` |
 
 Trae 官方宠物暂未开放自定义 TTS 输出接口，因此提供三种接入方式：自定义 TTS 地址、Skill/Hooks 本地调用、STT 语音输入。配置样例见 [adapters/trae-pet.json](adapters/trae-pet.json)，也可以访问 `/v1/pet/adapters/trae` 动态生成。
+
+### CC Switch 与多工具宠物
+
+CC Switch 本身是供应商切换器，没有统一宠物 API；它管理的 16 个 AI 工具各自有 Hook、notify、插件或 MCP。Voiceforge 提供统一事件桥：
+
+- `POST /v1/pet/hook/{tool}`：接收 Claude Code / Codex 等工具的原始事件 JSON，自动识别 `done`、`notification`、`error` 等事件；
+- `POST /v1/pet/event`：给插件、MCP、脚本用的标准入口；
+- `GET /v1/pet/tools`：返回工具矩阵与每个工具的接入方式；
+- `voiceforge hook <tool>`：命令行桥接，读 stdin/参数并转发。
+
+完整矩阵、各工具配置片段和事件字段见 [docs/PETS.md](docs/PETS.md)。
 
 ## 配置
 
@@ -214,9 +232,16 @@ Trae 官方宠物暂未开放自定义 TTS 输出接口，因此提供三种接�
     "emotion_strength": 0.65,
     "oral": 0.38,
     "voice_changer": "crisp"
+  },
+  "asr": {
+    "enabled": true,
+    "auto_start": true,
+    "url": "http://127.0.0.1:9883"
   }
 }
 ```
+
+`asr.enabled` 是语音识别的总开关：设为 `true` 后，`voiceforge serve` 会把它和 GPT-SoVITS / RVC 一起在后台拉起（`auto_start: false` 则只允许手动启动）。
 
 优先级：
 
@@ -230,6 +255,7 @@ Trae 官方宠物暂未开放自定义 TTS 输出接口，因此提供三种接�
 voiceforge/
   server.py          HTTP API、OpenAI/通用协议兼容、流式、静态页面
   pets.py            AI 宠物接入清单（Trae / VPet / 通用）
+  petbridge.py       通用宠物事件桥（hook 归一、台词、播放）
   web/               声音调试台（/ui，无构建、无外部依赖）
   backends/          合成引擎与降级
     engine.py        分句、合成、变声、后处理、时间戳
@@ -248,9 +274,9 @@ voiceforge/
   services.py        推理引擎进程管理
   asr.py             语音识别代理
   cli.py             命令行
-tests/               单元测试、HTTP 测试与文档检查（110 项）
+tests/               单元测试、HTTP 测试与文档检查（125 项）
 adapters/            AIRI / my-neuro / Coopanion / Trae 接入示例
-docs/                架构、运行说明、需求对照、测试记录
+docs/                架构、运行说明、需求对照、测试记录、宠物接入
 data/install/        插件安装模板（模型与生成音频不入库）
 tools/asr_server.py  本地 SenseVoice 桥接
 ```
@@ -262,6 +288,7 @@ tools/asr_server.py  本地 SenseVoice 桥接
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | 架构图、请求生命周期、流式协议、模块职责、扩展点 |
 | [docs/RUNBOOK.md](docs/RUNBOOK.md) | 安装、启动、验证、引擎管理、调试台、故障排查 |
 | [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md) | 需求对照表：需求 → 实现 → 验证 |
+| [docs/PETS.md](docs/PETS.md) | CC Switch/多工具宠物接入、事件归一、各工具配置片段 |
 | [docs/TEST-REPORT.md](docs/TEST-REPORT.md) | 自动化测试、真实接口、浏览器验证与 CI 记录 |
 
 ## 数据与模型

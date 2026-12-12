@@ -9,6 +9,7 @@ import threading
 import unittest
 import urllib.parse
 from pathlib import Path
+from unittest import mock
 
 from voiceforge import audio
 from voiceforge.config import AppConfig
@@ -100,6 +101,25 @@ class HttpTest(unittest.TestCase):
             self.assertIn("gain", item)
             self.assertIn("emotion", item)
 
+    def test_plan_accepts_emotion_params(self) -> None:
+        status, _headers, data = self.request(
+            "POST",
+            "/v1/audio/plan",
+            {
+                "input": "今天天气不错呀",
+                "emotion": "joy",
+                "speed": 1.0,
+                "prosody": False,
+                "speed_jitter": 0,
+                "emotion_params": {"joy": {"speed": 1.2, "gain": 1.05, "pitch": 1.0}},
+            },
+        )
+        self.assertEqual(status, 200)
+        segment = json.loads(data)["data"]["segments"][0]
+        self.assertAlmostEqual(segment["speed"], 1.2, places=2)
+        self.assertAlmostEqual(segment["gain"], 1.05, places=2)
+        self.assertAlmostEqual(segment["pitch"], 1.0, places=2)
+
     def test_speech_without_any_voice(self) -> None:
         status, headers, data = self.request(
             "POST", "/v1/audio/speech", {"model": "x", "input": "你好", "voice": "alloy"}
@@ -120,6 +140,56 @@ class HttpTest(unittest.TestCase):
         for item in styles.values():
             for field in ("label", "speed", "gain", "pause", "pitch"):
                 self.assertIn(field, item)
+
+    def test_pet_tools_matrix(self) -> None:
+        status, _headers, data = self.request("GET", "/v1/pet/tools")
+        self.assertEqual(status, 200)
+        payload = json.loads(data)
+        self.assertEqual(payload["cc_switch_tools"], 16)
+        ids = {item["id"] for item in payload["data"]}
+        for tool in ("claude-code", "codex", "opencode", "workbuddy", "kimi-code", "trae", "vpet", "generic"):
+            self.assertIn(tool, ids)
+        claude = next(item for item in payload["data"] if item["id"] == "claude-code")
+        self.assertTrue(claude["hook_url"].endswith("/v1/pet/hook/claude-code"))
+        self.assertIn("hooks", claude["snippet"])
+
+    def test_pet_event_and_hook(self) -> None:
+        status, _headers, data = self.request(
+            "POST",
+            "/v1/pet/event",
+            {"tool": "codex", "event": "done", "play": False},
+        )
+        self.assertEqual(status, 200)
+        payload = json.loads(data)
+        self.assertTrue(payload["ok"])
+        self.assertEqual(payload["event"], "done")
+        self.assertEqual(payload["backend"], "mock")
+        self.assertGreater(payload["bytes"], 0)
+        self.assertFalse(payload["played"])
+        self.assertNotIn("audio_base64", payload)
+
+        status, _headers, data = self.request(
+            "POST",
+            "/v1/pet/event",
+            {"tool": "opencode", "event": "error", "play": False, "audio": True},
+        )
+        self.assertEqual(status, 200)
+        self.assertIn("audio_base64", json.loads(data))
+
+        status, _headers, data = self.request(
+            "POST",
+            "/v1/pet/hook/claude-code?play=0",
+            raw=json.dumps({"hook_event_name": "Stop"}).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+        )
+        self.assertEqual(status, 200)
+        payload = json.loads(data)
+        self.assertEqual(payload["event"], "done")
+        self.assertFalse(payload["played"])
+
+        status, _headers, data = self.request("GET", "/v1/pet/hook/opencode?event=error&play=0")
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(data)["event"], "error")
 
     def test_compat_tts_get(self) -> None:
         text = urllib.parse.quote("你好呀")
@@ -247,6 +317,72 @@ class HttpTest(unittest.TestCase):
         self.assertEqual(status, 503)
         self.assertIn("RVC", json.loads(data)["error"]["message"])
 
+    def test_convert_reference_voice_uses_asr(self) -> None:
+        from voiceforge.multipart import encode_form
+
+        wav = self.root / "ref.wav"
+        wav.write_bytes(audio.tone_wav_bytes(2.0))
+        status, _headers, data = self.request(
+            "POST",
+            "/v1/voices",
+            {"name": "参考音色", "reference": str(wav), "consent": True},
+        )
+        self.assertEqual(status, 201, data)
+        voice_id = json.loads(data)["id"]
+
+        body, content_type = encode_form({"voice": voice_id}, [("file", "in.wav", audio.tone_wav_bytes(1.0))])
+        with mock.patch("voiceforge.server.proxy_transcribe", return_value={"text": "你好呀"}):
+            status, headers, data = self.request(
+                "POST", "/convert", raw=body, headers={"Content-Type": content_type}
+            )
+        self.assertEqual(status, 200, data)
+        self.assertTrue(data.startswith(b"RIFF"))
+        self.assertEqual(headers["x-voiceforge-convert-mode"], "reference")
+        self.assertEqual(urllib.parse.unquote(headers["x-voiceforge-transcript"]), "你好呀")
+
+    def test_voice_match_and_reuse_rvc(self) -> None:
+        from voiceforge.multipart import encode_form
+
+        pth = self.root / "miku.pth"
+        pth.write_bytes(b"PK\x03\x04" + b"\0" * (1 << 20))
+        index = self.root / "miku.index"
+        index.write_bytes(b"IwFl" + b"\0" * 70000)
+        wav = self.root / "miku.wav"
+        wav.write_bytes(audio.tone_wav_bytes(2.0))
+        status, _headers, data = self.request(
+            "POST",
+            "/v1/voices",
+            {
+                "name": "Miku 测试",
+                "model": str(pth),
+                "index": str(index),
+                "reference": str(wav),
+                "consent": True,
+            },
+        )
+        self.assertEqual(status, 201, data)
+        profile = json.loads(data)
+        self.assertEqual(profile["kind"], "rvc")
+
+        query = urllib.parse.quote("miku.wav")
+        status, _headers, data = self.request("GET", f"/v1/voices/match?q={query}")
+        self.assertEqual(status, 200)
+        matched = json.loads(data)["data"]
+        self.assertEqual(matched[0]["id"], profile["id"])
+        self.assertTrue(matched[0]["has_rvc"])
+
+        body, content_type = encode_form(
+            {"name": "复用音色", "consent": "true", "reuse": profile["id"]},
+            [("reference", "new.wav", audio.tone_wav_bytes(2.0))],
+        )
+        status, _headers, data = self.request(
+            "POST", "/v1/voices/import/upload", raw=body, headers={"Content-Type": content_type}
+        )
+        self.assertEqual(status, 201, data)
+        reused = json.loads(data)
+        self.assertEqual(reused["kind"], "rvc")
+        self.assertTrue(reused["files"]["model_pth"])
+
     def test_bad_json(self) -> None:
         status, _headers, data = self.request(
             "POST", "/v1/audio/speech", raw=b"{oops", headers={"Content-Type": "application/json"}
@@ -281,7 +417,7 @@ class HttpTest(unittest.TestCase):
         self.assertEqual(payload["service"], "voiceforge")
         self.assertTrue(payload["openai"]["base_url"].endswith("/v1"))
         self.assertIn(f":{self.port}/v1", payload["openai"]["base_url"])
-        for key in ("tts", "stt", "voice_clone", "voice_convert", "voices"):
+        for key in ("tts", "stt", "voice_clone", "voice_convert", "voices", "pet_event", "pet_hook", "pet_tools"):
             self.assertIn(key, payload["capabilities"])
         self.assertTrue(payload["ui"].endswith("/ui"))
 
@@ -292,6 +428,9 @@ class HttpTest(unittest.TestCase):
         ids = [item["id"] for item in payload["data"]]
         self.assertIn("trae", ids)
         self.assertIn("openai", ids)
+        self.assertIn("cc-switch", ids)
+        cc_switch = next(item for item in payload["data"] if item["id"] == "cc-switch")
+        self.assertEqual([mode["id"] for mode in cc_switch["modes"]], ["hook", "event", "openai"])
         trae = next(item for item in payload["data"] if item["id"] == "trae")
         self.assertEqual([mode["id"] for mode in trae["modes"]], ["custom_tts", "skill_tool", "voice_input"])
         self.assertTrue(trae["endpoints"]["tts"]["url"].endswith("/v1/audio/speech"))

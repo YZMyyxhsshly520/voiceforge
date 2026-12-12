@@ -105,6 +105,35 @@
         </div>
         <div class="meta" id="emotion-meta"></div>
 
+        <div class="emotion-editor" id="emotion-editor">
+          <div class="editor-head">
+            <div>
+              <strong>情绪参数微调</strong>
+              <span class="hint" id="emotion-editor-hint">选择一种情绪后可调</span>
+            </div>
+            <div class="actions tight">
+              <button id="emotion-reset" class="ghost small" type="button">恢复默认</button>
+              <button id="emotion-preview" class="ghost small" type="button">试听此情绪</button>
+            </div>
+          </div>
+          <div class="grid two compact">
+            <label class="field range">语速倍率 <output id="out-e-speed">1.00</output>
+              <input id="e-speed" type="range" min="0.8" max="1.25" step="0.01" value="1">
+            </label>
+            <label class="field range">音量倍率 <output id="out-e-gain">1.00</output>
+              <input id="e-gain" type="range" min="0.88" max="1.12" step="0.01" value="1">
+            </label>
+            <label class="field range">停顿倍率 <output id="out-e-pause">1.00</output>
+              <input id="e-pause" type="range" min="0.5" max="2" step="0.01" value="1">
+            </label>
+            <label class="field range">音高（半音） <output id="out-e-pitch">0.00</output>
+              <input id="e-pitch" type="range" min="-2.4" max="2.4" step="0.05" value="0">
+            </label>
+          </div>
+          <div class="meta" id="emotion-preview-meta"></div>
+          <audio id="emotion-preview-audio" controls hidden></audio>
+        </div>
+
         <div class="sliders">
           <label class="field range">语速 <output id="out-speed">1.00</output>
             <input id="synth-speed" type="range" min="0.5" max="2" step="0.05" value="1">
@@ -149,28 +178,47 @@
     <div class="grid two">
       <div class="card">
         <h2>用参考音频克隆音色</h2>
-        <p class="hint">上传 3–10 秒干净人声，服务端会建立可复用的音色档案；有 RVC 权重时也可以一起上传。</p>
+        <p class="hint">拖入 3–10 秒干净人声即可建档。若本地已有同名 RVC 权重，会自动复用到音色转换；没有则直接用参考音频克隆。</p>
         <form id="clone-form">
-          <label class="field">音色名称
-            <input id="clone-name" required placeholder="例如：桌宠助理-小雨">
+          <label class="file-drop" id="clone-drop">
+            <input id="clone-audio" type="file" accept="audio/*" required hidden>
+            <span class="drop-icon">＋</span>
+            <span class="drop-title">拖入或点击选择参考音频</span>
+            <span class="drop-sub" id="clone-file-info">3–10 秒干净人声 · wav / mp3 / m4a</span>
           </label>
-          <label class="field">角色描述
-            <input id="clone-character" placeholder="例如：温柔、语速偏慢的助手">
+          <audio id="clone-preview" controls hidden></audio>
+          <div class="wave" id="clone-wave" hidden></div>
+          <div class="result" id="clone-match" hidden></div>
+          <label class="field">音色名称（可选）
+            <input id="clone-name" placeholder="留空则用音频文件名">
           </label>
-          <label class="field">参考音频
-            <input id="clone-audio" type="file" accept="audio/*" required>
-          </label>
-          <label class="field">参考文本（可选）
-            <input id="clone-ref-text" placeholder="参考音频里说的那句话">
-          </label>
-          <details>
-            <summary>高级：RVC 权重（可选）</summary>
-            <label class="field">模型 .pth
-              <input id="clone-pth" type="file" accept=".pth">
+          <details class="advanced">
+            <summary>高级选项：角色描述、参考文本、手动 RVC 权重</summary>
+            <label class="field">角色描述
+              <input id="clone-character" placeholder="例如：温柔、语速偏慢的助手">
             </label>
-            <label class="field">索引 .index
-              <input id="clone-index" type="file" accept=".index">
+            <div class="preset-chips" id="clone-presets">
+              <button type="button" data-character="温柔、语速偏慢的助手">温柔</button>
+              <button type="button" data-character="活泼、语速偏快的伙伴">活泼</button>
+              <button type="button" data-character="清冷、克制、少情绪起伏">清冷</button>
+              <button type="button" data-character="少年感、轻快、略带鼻音">少年</button>
+              <button type="button" data-character="叙事旁白、停顿清晰">旁白</button>
+            </div>
+            <label class="field">参考文本（可选）
+              <input id="clone-ref-text" placeholder="参考音频里说的那句话">
             </label>
+            <label class="check">
+              <input id="clone-rvc" type="checkbox">
+              手动上传 RVC 权重（覆盖自动匹配）
+            </label>
+            <div class="nested" id="clone-rvc-fields" hidden>
+              <label class="field">模型 .pth
+                <input id="clone-pth" type="file" accept=".pth">
+              </label>
+              <label class="field">索引 .index
+                <input id="clone-index" type="file" accept=".index">
+              </label>
+            </div>
           </details>
           <label class="check">
             <input id="clone-consent" type="checkbox">
@@ -181,6 +229,7 @@
           </div>
         </form>
         <div class="result" id="clone-result"></div>
+        <div class="clone-card" id="clone-card" hidden></div>
       </div>
 
       <div class="card soft">
@@ -200,8 +249,8 @@
   <section class="panel" id="tab-convert">
     <div class="grid two">
       <div class="card">
-        <h2>RVC 音色转换</h2>
-        <p class="hint">上传一段源音频，用目标音色的 RVC 权重换声。需要 RVC 后端在线（默认 127.0.0.1:9881 或 cortico 插件）。</p>
+        <h2>音色转换</h2>
+        <p class="hint">有 RVC 权重时直接换声；只有参考音频时自动走「语音识别 → 参考音色合成」。参考模式需要 ASR 在线。</p>
         <form id="convert-form">
           <label class="field">源音频
             <input id="convert-file" type="file" accept="audio/*" required>
@@ -209,6 +258,7 @@
           <label class="field">目标音色
             <select id="convert-voice"></select>
           </label>
+          <div class="result" id="convert-mode" hidden></div>
           <div class="grid three compact">
             <label class="field">变调 pitch
               <input id="convert-pitch" type="number" value="0" step="1">

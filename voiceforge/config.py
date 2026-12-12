@@ -78,6 +78,8 @@ class AsrConfig:
     """语音识别（桌宠的「听」）。默认关闭，安装插件后由 install / asr enable 引导开启。"""
 
     enabled: bool = False
+    # 启用后默认随 voiceforge serve 一起拉起；设为 false 则只允许手动启动
+    auto_start: bool = True
     url: str = "http://127.0.0.1:9883"
     model: str = "iic/SenseVoiceSmall"
     language: str = "auto"
@@ -111,6 +113,8 @@ class SpeechConfig:
     emotion: str = ""
     # 情绪强度：对应 Chatterbox 的 exaggeration，0 平铺、1 满情绪
     emotion_strength: float = 0.65
+    # 情绪参数微调：{joy: {speed: 1.1, gain: 1.02, pause: 0.9, pitch: 0.8}}
+    emotion_params: dict = field(default_factory=dict)
     # 口语填充强度：对应 ChatTTS 的聊天感，0 关闭，越高越多「嗯/那个/笑声」
     oral: float = 0.0
     # 变声器预设：off/crisp/cute/deep/chipmunk/robot/radio/alien/whisper/child/ethereal/elder
@@ -206,6 +210,14 @@ class AppConfig:
     speech: SpeechConfig = field(default_factory=SpeechConfig)
     # 引擎进程：安装插件 / 启动服务时自动拉起
     engines: dict[str, EngineConfig] = field(default_factory=default_engines)
+
+    def __post_init__(self) -> None:
+        # ASR 的启用状态以 asr.enabled 为准：启用了就随主服务自动拉起，
+        # auto_start=false 时只允许手动 POST /v1/engines/start。
+        spec = self.engines.get("asr")
+        if spec is not None:
+            spec.enabled = self.asr.enabled
+            spec.autostart = self.asr.enabled and self.asr.auto_start
 
     @property
     def voices_dir(self) -> Path:

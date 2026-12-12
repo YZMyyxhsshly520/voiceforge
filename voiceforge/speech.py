@@ -410,6 +410,12 @@ def split_sentences(text: str, max_chars: int = 42, min_chars: int = 5) -> list[
     return out
 
 
+def _number(value, fallback: float) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return fallback
+    return float(value)
+
+
 def _sentence_style(
     text: str,
     cfg: SpeechConfig,
@@ -422,7 +428,7 @@ def _sentence_style(
     很短的句子放慢，避免「嗯。」像机器报点；太长的句子略加速，防止拖沓。
     情绪强度控制偏离 1.0 的幅度：0 接近平铺，1 为完整情绪。
     """
-    item = EMOTIONS.get(emotion, EMOTIONS["neutral"])
+    item = dict(EMOTIONS.get(emotion, EMOTIONS["neutral"]))
     strength = strength_value(strength)
 
     def mix(value: float) -> float:
@@ -455,11 +461,18 @@ def _sentence_style(
     if cfg.speed_jitter > 0:
         spread = min(0.08, float(cfg.speed_jitter) * 0.5)
         speed *= random.uniform(1.0 - spread, 1.0 + spread)
+    # 调试页的可视化微调是绝对值，不再被 emotion_strength 缩放
+    custom = (cfg.emotion_params or {}).get(emotion)
+    if isinstance(custom, dict):
+        speed = _number(custom.get("speed"), speed)
+        gain = _number(custom.get("gain"), gain)
+        pause = _number(custom.get("pause"), pause)
+        pitch = _number(custom.get("pitch"), pitch)
     return (
-        max(0.85, min(1.15, speed)),
-        max(0.90, min(1.08, gain)),
+        max(0.80, min(1.25, speed)),
+        max(0.88, min(1.12, gain)),
         pause,
-        max(-1.2, min(1.2, pitch)),
+        max(-2.4, min(2.4, pitch)),
     )
 
 
