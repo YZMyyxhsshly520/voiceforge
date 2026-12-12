@@ -136,6 +136,8 @@ Trae 官方宠物目前只支持「语音输入」，没有语音输出开关，
 
 配置样例见 `adapters/trae-pet.json`，也可以访问 `/v1/pet/adapters/trae` 让服务动态生成。
 
+TTS 地址各字段的含义、验证语音输出的分步检查与失败对照，见 [TRAE-TTS.md](TRAE-TTS.md)。
+
 ### 其他桌宠
 
 一条命令装到本机，并把本机 TTS 地址写进插件包：

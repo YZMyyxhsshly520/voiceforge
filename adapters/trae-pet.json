@@ -6,6 +6,7 @@
     "安装目录": "~/.trae-cn/skills/voiceforge-pet",
     "作用": "助手每轮回复后调用 resources/speak.py，直接请求本机 /v1/audio/speech 并在本机播放；安装时自动写入本机 TTS 地址、默认音色并打开 trae 的服务端默认播放。"
   },
+  "_接入文档": "docs/TRAE-TTS.md：装插件、在 ~/.voiceforge/config.json 配 TTS 地址、验证 played=true 与常见失败排查。",
   "_换电脑": "在另一台电脑下载 plugin.zip，通过 Trae 的 设置 → 技能与命令 → 导入 上传；首次使用执行 python \"<技能目录>/resources/speak.py\" --install，会自动探测那台电脑的 VoiceForge 地址。",
   "_通用插件包": "GET /v1/pet/packages 列出 openai / vpet / my-neuro / coopanion / generic / trae 六种插件包；下载 GET /v1/pet/package.zip?target=openai，包内 install.py 在下载它的电脑上自动探测本机 TTS 地址、必要时拉起服务并试播。仓库 packages/ 目录有 Trae 技能包与 OpenAI 兼容包的生成结果。",
   "openai": {

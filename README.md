@@ -233,7 +233,7 @@ Trae 官方宠物目前只提供「语音输入」，没有语音输出设置，
 - `GET /v1/pet/trae/plugin.zip`：下载技能包，换一台电脑后上传到 Trae（设置 → 技能与命令 → 导入），首次运行会自动探测该电脑的 VoiceForge 地址；
 - 技能内的 `resources/speak.py` 直接请求 `/v1/audio/speech` 并在本机播放，不依赖服务端音频设备。
 
-各目标的粘贴位置、自动配置细节与边界见 [docs/PETS.md](docs/PETS.md#7-通用宠物语音插件包)。配置样例见 [adapters/trae-pet.json](adapters/trae-pet.json)，也可以访问 `/v1/pet/adapters/trae` 动态生成。
+Trae 的完整接入与验证步骤（装插件、配置 `~/.voiceforge/config.json` 里的 TTS 地址、`played=true` 校验与失败对照）见 [docs/TRAE-TTS.md](docs/TRAE-TTS.md)。各目标的粘贴位置、自动配置细节与边界见 [docs/PETS.md](docs/PETS.md#7-通用宠物语音插件包)。配置样例见 [adapters/trae-pet.json](adapters/trae-pet.json)，也可以访问 `/v1/pet/adapters/trae` 动态生成。
 
 ### CC Switch 与多工具宠物
 
@@ -324,7 +324,8 @@ tools/asr_server.py  本地 SenseVoice 桥接
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | 架构图、请求生命周期、流式协议、模块职责、扩展点 |
 | [docs/RUNBOOK.md](docs/RUNBOOK.md) | 安装、启动、验证、引擎管理、调试台、故障排查 |
 | [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md) | 需求对照表：需求 → 实现 → 验证 |
-| [docs/PETS.md](docs/PETS.md) | CC Switch/多工具宠物接入、事件归一、各工具配置片段 |
+| [docs/PETS.md](docs/PETS.md) | CC Switch/多工具宠物接入、事件归一、各工具配置片段、通用插件包 |
+| [docs/TRAE-TTS.md](docs/TRAE-TTS.md) | Trae 宠物接入：装插件、配置 TTS 地址、验证语音输出与排障 |
 | [docs/TEST-REPORT.md](docs/TEST-REPORT.md) | 自动化测试、真实接口、浏览器验证与 CI 记录 |
 
 ## 数据与模型

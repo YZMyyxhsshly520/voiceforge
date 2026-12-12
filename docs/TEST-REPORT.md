@@ -96,7 +96,7 @@ OK
 | 音色克隆 | 默认只有拖拽区 +「音色名称（可选）」+「高级选项」折叠块；拖拽区、名称框正常显示，折叠块默认收起、点击可展开角色描述/预设/参考文本/手动 RVC |
 | 音色转换 | 目标音色下拉含「桌宠助理-慧慧 · 参考音频」；选中后出现提示「该音色没有 RVC 权重，将自动走「语音识别 → 参考音色合成」」；「初音未来 · RVC」显示 RVC 模式 |
 | 语音识别 | 音频文件、语言选择、开始识别按钮完整 |
-| 接入 AI 宠物 | 6 张适配卡；OpenAI / Trae / VPet / 通用 HTTP / Coopanion 卡都有「安装宠物语音插件」「下载插件包」，点击 OpenAI 卡安装后提示「已安装到 ~\.voiceforge\adapters\openai」；CC Switch 卡展示 Hook/notify、插件/MCP、OpenAI 三种模式与示例地址 |
+| 接入 AI 宠物 | 6 张适配卡；OpenAI / Trae / VPet / 通用 HTTP / Coopanion 卡都有「安装宠物语音插件」「下载插件包」，点击 OpenAI 卡安装后提示「已安装到 ~/.voiceforge/adapters/openai」；CC Switch 卡展示 Hook/notify、插件/MCP、OpenAI 三种模式与示例地址 |
 | 新情绪参数 | 选中 `tsundere` 后显示「语速 ×1.03 · 音量 ×1.03 · 停顿 ×0.94 · 音高 +0.35」 |
 | 情绪滑块 | 选中 `tsundere` 后四个滑块启用；语速拖到 1.25 后出现「已微调」；点「试听此情绪」返回 200，播放器时长 4.228 秒，显示后端 edge/情绪 tsundere |
 | 音色克隆可视化 | 拖拽区、5 个角色预设、RVC 开关正常；勾选 RVC 后出现 `.pth`/`.index` 字段；音色列表含试听/合成/删除（预设与 RVC 现已收进「高级选项」） |
